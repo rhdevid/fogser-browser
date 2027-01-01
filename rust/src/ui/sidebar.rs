@@ -240,7 +240,7 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
         SidebarPosition::Right => panel_rect.left(),
     };
     ctx.layer_painter(egui::LayerId::new(
-        egui::Order::PanelResizeLine,
+        egui::Order::Middle,
         egui::Id::new("fogser_sidebar_seam"),
     ))
     .line_segment(

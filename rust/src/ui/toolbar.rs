@@ -331,7 +331,7 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
     // Single crisp bottom hairline divider
     let panel_rect = inner.response.rect;
     ctx.layer_painter(egui::LayerId::new(
-        egui::Order::PanelResizeLine,
+        egui::Order::Middle,
         egui::Id::new("fogser_toolbar_seam"),
     ))
     .line_segment(
@@ -405,7 +405,7 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
 
         let bm_rect = bm_inner.response.rect;
         ctx.layer_painter(egui::LayerId::new(
-            egui::Order::PanelResizeLine,
+            egui::Order::Middle,
             egui::Id::new("fogser_bookmarks_bar_seam"),
         ))
         .line_segment(

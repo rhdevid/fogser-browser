@@ -21,7 +21,7 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
     // Dimmed full-window backdrop layer behind modal card
     let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new("fogser_modal_backdrop"))
-        .order(Order::Foreground)
+        .order(Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -34,8 +34,8 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
             }
         });
 
-    if app.add_shortcut_open {
-        modal_shell(ctx, "add_shortcut_modal", "Add Shortcut", p, |ui, close| {
+    if app.add_shortcut_open
+        && modal_shell(ctx, "add_shortcut_modal", "Add Shortcut", p, |ui, close| {
             field_label(ui, "Name", p);
             styled_input(ui, &mut app.shortcut_name_draft, "e.g. GitHub", false, p);
             ui.add_space(12.0);
@@ -76,11 +76,12 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                 }
             });
         })
-        .then(|| app.add_shortcut_open = false);
+    {
+        app.add_shortcut_open = false;
     }
 
-    if app.add_bookmark_open {
-        modal_shell(ctx, "add_bookmark_modal", "Add Bookmark", p, |ui, close| {
+    if app.add_bookmark_open
+        && modal_shell(ctx, "add_bookmark_modal", "Add Bookmark", p, |ui, close| {
             field_label(ui, "Title", p);
             styled_input(ui, &mut app.bookmark_title_draft, "Page title", false, p);
             ui.add_space(12.0);
@@ -151,11 +152,12 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                 }
             });
         })
-        .then(|| app.add_bookmark_open = false);
+    {
+        app.add_bookmark_open = false;
     }
 
-    if app.add_extension_open {
-        modal_shell(
+    if app.add_extension_open
+        && modal_shell(
             ctx,
             "add_extension_modal",
             "Load unpacked extension",
@@ -203,11 +205,12 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                 });
             },
         )
-        .then(|| app.add_extension_open = false);
+    {
+        app.add_extension_open = false;
     }
 
-    if app.auth_modal_open {
-        modal_shell(ctx, "auth_modal", "Sign in to Fogser", p, |ui, close| {
+    if app.auth_modal_open
+        && modal_shell(ctx, "auth_modal", "Sign in to Fogser", p, |ui, close| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for (prov, label) in [
@@ -279,7 +282,8 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                 }
             });
         })
-        .then(|| app.auth_modal_open = false);
+    {
+        app.auth_modal_open = false;
     }
 }
 
@@ -292,7 +296,7 @@ fn modal_shell(
 ) -> bool {
     let mut should_close = false;
     egui::Area::new(egui::Id::new(id))
-        .order(Order::Tooltip)
+        .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
             Frame::new()
