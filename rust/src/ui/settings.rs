@@ -4,13 +4,14 @@ use eframe::egui::{
 };
 
 use crate::app::FogserApp;
+use crate::fonts;
 use crate::models::{
     AccentColor, BrowserSettings, SettingsTab, SidebarPosition, TabCloseBehavior, ThemeMode,
     ThemeTone,
 };
 use crate::theme::Palette;
 use crate::ui::icons::{
-    card_frame, danger_button, draw_fogser_logo, draw_icon, hairline_divider, nav_row,
+    card_frame, danger_button, draw_icon, draw_logo_mark, hairline_divider, nav_row,
     primary_button, search_box, secondary_button, setting_toggle_row, Icon,
 };
 
@@ -37,8 +38,7 @@ pub fn render(app: &mut FogserApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         RichText::new("Settings")
-                            .size(24.0)
-                            .strong()
+                            .font(fonts::semibold(24.0))
                             .color(p.text_primary),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -814,13 +814,12 @@ fn render_active_section(app: &mut FogserApp, ui: &mut egui::Ui, p: &Palette) ->
                         Stroke::new(1.0, p.border_strong),
                         StrokeKind::Inside,
                     );
-                    draw_fogser_logo(ui.painter(), box_r.shrink(11.0), p.text_primary);
+                    draw_logo_mark(ui.painter(), box_r.shrink(10.0), p.text_primary, app.logo_tex.as_ref());
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("Fogser Browser")
-                                .size(20.0)
-                                .strong()
+                                .font(fonts::semibold(20.0))
                                 .color(p.text_primary),
                         );
                         ui.label(

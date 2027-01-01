@@ -6,6 +6,7 @@ use eframe::egui::{self, CornerRadius, Frame, Margin, Rect, RichText, Stroke, Ve
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect as WryRect, WebView, WebViewBuilder};
 
+use crate::fonts::{install_fonts, load_fogser_logo_texture};
 use crate::models::{BrowserTab, HistoryEntry, PersistedState};
 use crate::search::{spawn_search_request, SearchMessage, SearchResult};
 use crate::storage::{load_state, save_state};
@@ -73,10 +74,13 @@ pub struct FogserApp {
 
     pub toast: Option<(String, Instant)>,
     pub last_viewport_rect: Option<Rect>,
+    pub logo_tex: Option<egui::TextureHandle>,
 }
 
 impl FogserApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        install_fonts(&cc.egui_ctx);
+        let logo_tex = load_fogser_logo_texture(&cc.egui_ctx);
         let state = load_state();
         let initial_tab = BrowserTab::new(1, "fogser://newtab", state.settings.default_zoom);
         let (search_tx, search_rx) = mpsc::channel();
@@ -146,6 +150,7 @@ impl FogserApp {
             auth_password_draft: String::new(),
             toast: None,
             last_viewport_rect: None,
+            logo_tex,
         }
     }
 

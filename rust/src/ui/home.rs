@@ -5,8 +5,9 @@ use eframe::egui::{
 };
 
 use crate::app::FogserApp;
+use crate::fonts;
 use crate::theme::Palette;
-use crate::ui::icons::{draw_fogser_logo, draw_icon, icon_button, Icon};
+use crate::ui::icons::{draw_icon, draw_logo_mark, icon_button, Icon};
 use crate::utils::domain_label;
 
 pub fn render(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
@@ -34,15 +35,14 @@ pub fn render(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &P
                     Stroke::new(1.0, p.border_strong),
                     StrokeKind::Inside,
                 );
-                let logo_r = badge_rect.shrink(12.0);
-                draw_fogser_logo(ui.painter(), logo_r, p.text_primary);
+                let logo_r = badge_rect.shrink(11.0);
+                draw_logo_mark(ui.painter(), logo_r, p.text_primary, app.logo_tex.as_ref());
             }
 
             ui.add_space(18.0);
             ui.label(
                 RichText::new(format!("Welcome back, {user}"))
-                    .size(29.0)
-                    .strong()
+                    .font(fonts::semibold(30.0))
                     .color(p.text_primary),
             );
             ui.add_space(6.0);
@@ -194,7 +194,7 @@ pub fn render(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &P
                                         pos2(rect.center().x, rect.top() + 67.0),
                                         Align2::CENTER_CENTER,
                                         &sc.name,
-                                        FontId::proportional(13.0),
+                                        fonts::semibold(13.0),
                                         p.text_primary,
                                     );
                                     ui.painter().text(

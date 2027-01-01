@@ -1,4 +1,5 @@
 mod app;
+mod fonts;
 mod models;
 mod search;
 mod storage;

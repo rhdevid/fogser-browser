@@ -4,10 +4,11 @@ use eframe::egui::{
 };
 
 use crate::app::FogserApp;
+use crate::fonts;
 use crate::search::SearchResult;
 use crate::theme::Palette;
 use crate::ui::icons::{
-    card_frame, draw_fogser_logo, draw_icon, hairline_divider, icon_button, Icon,
+    card_frame, draw_icon, draw_logo_mark, hairline_divider, icon_button, Icon,
 };
 use crate::utils::domain_label;
 
@@ -200,14 +201,14 @@ pub fn render(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &P
                     if ui.is_rect_visible(brand_rect) {
                         let logo_r = Rect::from_center_size(
                             pos2(brand_rect.left() + 14.0, brand_rect.center().y),
-                            Vec2::splat(26.0),
+                            Vec2::splat(25.0),
                         );
-                        draw_fogser_logo(ui.painter(), logo_r, p.text_primary);
+                        draw_logo_mark(ui.painter(), logo_r, p.text_primary, app.logo_tex.as_ref());
                         ui.painter().text(
-                            pos2(brand_rect.left() + 36.0, brand_rect.center().y),
+                            pos2(brand_rect.left() + 35.0, brand_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             "Fogser",
-                            egui::FontId::proportional(20.0),
+                            fonts::semibold(20.0),
                             p.text_primary,
                         );
                     }
@@ -312,7 +313,11 @@ pub fn render(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &P
                                 pos2(rect.left() + 20.0, rect.center().y - 1.0),
                                 egui::Align2::LEFT_CENTER,
                                 *label,
-                                egui::FontId::proportional(13.0),
+                                if is_active {
+                                    fonts::semibold(13.0)
+                                } else {
+                                    fonts::regular(13.0)
+                                },
                                 fg,
                             );
                             if is_active {
@@ -404,6 +409,7 @@ pub fn render(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Context, p: &P
                                     ui,
                                     p,
                                     blue,
+                                    app.logo_tex.as_ref(),
                                     is_fogser_entity,
                                     featured.as_ref(),
                                     &mut clicked_url,
@@ -584,6 +590,7 @@ fn render_knowledge_panel(
     ui: &mut egui::Ui,
     p: &Palette,
     blue: Color32,
+    logo_tex: Option<&egui::TextureHandle>,
     is_fogser_entity: bool,
     featured: Option<&SearchResult>,
     clicked_url: &mut Option<String>,
@@ -601,13 +608,12 @@ fn render_knowledge_panel(
                     Stroke::new(1.0, p.border_strong),
                     StrokeKind::Inside,
                 );
-                draw_fogser_logo(ui.painter(), box_r.shrink(8.0), p.text_primary);
+                draw_logo_mark(ui.painter(), box_r.shrink(8.0), p.text_primary, logo_tex);
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new("Fogser Browser")
-                            .size(17.0)
-                            .strong()
+                            .font(fonts::semibold(17.0))
                             .color(p.text_primary),
                     );
                     ui.label(RichText::new("Web Browser").size(12.0).color(p.text_muted));
@@ -730,13 +736,12 @@ fn render_empty_search(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Conte
             Stroke::new(1.0, p.border_strong),
             StrokeKind::Inside,
         );
-        draw_fogser_logo(ui.painter(), badge_r.shrink(12.0), p.text_primary);
+        draw_logo_mark(ui.painter(), badge_r.shrink(11.0), p.text_primary, app.logo_tex.as_ref());
 
         ui.add_space(14.0);
         ui.label(
             RichText::new("Fogser")
-                .size(28.0)
-                .strong()
+                .font(fonts::semibold(28.0))
                 .color(p.text_primary),
         );
         ui.add_space(18.0);

@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 use crate::app::FogserApp;
+use crate::fonts;
 use crate::theme::Palette;
 use crate::ui::icons::{
     card_frame, danger_button, draw_icon, hairline_divider, icon_button, primary_button,
@@ -21,8 +22,7 @@ pub fn render_history(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Contex
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         RichText::new("History")
-                            .size(24.0)
-                            .strong()
+                            .font(fonts::semibold(24.0))
                             .color(p.text_primary),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -194,8 +194,7 @@ pub fn render_downloads(app: &mut FogserApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         RichText::new("Downloads")
-                            .size(24.0)
-                            .strong()
+                            .font(fonts::semibold(24.0))
                             .color(p.text_primary),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -296,8 +295,7 @@ pub fn render_bookmarks(app: &mut FogserApp, ui: &mut egui::Ui, ctx: &egui::Cont
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         RichText::new("Bookmarks")
-                            .size(24.0)
-                            .strong()
+                            .font(fonts::semibold(24.0))
                             .color(p.text_primary),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -556,8 +554,7 @@ pub fn render_extensions(app: &mut FogserApp, ui: &mut egui::Ui, p: &Palette) {
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         RichText::new("Extensions")
-                            .size(24.0)
-                            .strong()
+                            .font(fonts::semibold(24.0))
                             .color(p.text_primary),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

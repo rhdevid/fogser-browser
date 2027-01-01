@@ -1,12 +1,13 @@
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Layout,
-    Margin, Rect, ScrollArea, Sense, Stroke, Vec2,
+    self, pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin,
+    Rect, ScrollArea, Sense, Stroke, Vec2,
 };
 
 use crate::app::FogserApp;
+use crate::fonts;
 use crate::models::{SidebarPosition, TabCloseBehavior};
 use crate::theme::Palette;
-use crate::ui::icons::{draw_fogser_logo, draw_icon, hairline_divider, icon_button, nav_row, Icon};
+use crate::ui::icons::{draw_icon, draw_logo_mark, hairline_divider, nav_row, Icon};
 use crate::utils::{is_internal_url, is_search_url};
 
 pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
@@ -19,8 +20,9 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
         SidebarPosition::Right => egui::SidePanel::right("fogser_sidebar"),
     };
 
+    let logo_tex = app.logo_tex.clone();
     let inner = side_panel
-        .exact_width(228.0)
+        .exact_width(216.0)
         .resizable(false)
         .frame(
             Frame::new()
@@ -28,21 +30,21 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                 .inner_margin(Margin::symmetric(10, 0)),
         )
         .show(ctx, |ui| {
-            // Brand header with official Fogser vector mark
+            // Brand header with official Fogser PNG logo mark + semibold wordmark
             let (brand_rect, brand_resp) =
                 ui.allocate_exact_size(vec2(ui.available_width(), bar_h), Sense::click());
             let brand_resp = brand_resp.on_hover_cursor(CursorIcon::PointingHand);
             if ui.is_rect_visible(brand_rect) {
                 let logo_rect = Rect::from_center_size(
                     pos2(brand_rect.left() + 18.0, brand_rect.center().y),
-                    Vec2::splat(23.0),
+                    Vec2::splat(22.0),
                 );
-                draw_fogser_logo(ui.painter(), logo_rect, p.text_primary);
+                draw_logo_mark(ui.painter(), logo_rect, p.text_primary, logo_tex.as_ref());
                 ui.painter().text(
                     pos2(brand_rect.left() + 38.0, brand_rect.center().y),
                     Align2::LEFT_CENTER,
                     "Fogser",
-                    FontId::proportional(15.5),
+                    fonts::semibold(15.5),
                     p.text_primary,
                 );
             }
@@ -50,9 +52,7 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                 app.navigate_input("fogser://newtab", ctx);
             }
 
-            // Full-width subtle seam under brand header
-            hairline_divider(ui, p.border);
-            ui.add_space(10.0);
+            ui.add_space(6.0);
 
             let tab_rows: Vec<(u64, String, String)> = app
                 .tabs
@@ -103,7 +103,7 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                             };
                             let icon_rect = Rect::from_center_size(
                                 pos2(row_rect.left() + 18.0, row_rect.center().y),
-                                Vec2::splat(15.0),
+                                Vec2::splat(14.5),
                             );
                             draw_icon(ui.painter(), icon_rect, tab_icon, icon_color);
 
@@ -114,12 +114,14 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                             } else {
                                 p.text_secondary
                             };
-                            let galley = ui.painter().layout(
-                                title,
-                                FontId::proportional(13.0),
-                                text_color,
-                                text_max_w,
-                            );
+                            let font = if is_active {
+                                fonts::semibold(12.8)
+                            } else {
+                                fonts::regular(12.8)
+                            };
+                            let galley =
+                                ui.painter()
+                                    .layout(title, font, text_color, text_max_w);
                             let clip = ui.clip_rect().intersect(Rect::from_min_max(
                                 pos2(row_rect.left() + 34.0, row_rect.top()),
                                 pos2(row_rect.right() - 28.0, row_rect.bottom()),
@@ -153,7 +155,8 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                                     p.chip,
                                 );
                             }
-                            let c_ic = Rect::from_center_size(close_rect.center(), Vec2::splat(11.0));
+                            let c_ic =
+                                Rect::from_center_size(close_rect.center(), Vec2::splat(10.5));
                             draw_icon(
                                 ui.painter(),
                                 c_ic,
@@ -176,11 +179,9 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                         ui.add_space(2.0);
                     }
 
-                    ui.add_space(10.0);
-                    hairline_divider(ui, p.border);
                     ui.add_space(8.0);
 
-                    // Primary left-aligned navigation rows
+                    // Primary left-aligned navigation rows matching Fogser reference screenshot
                     let current_url = app.active_tab().url.clone();
                     let nav = [
                         (Icon::Home, "Home", "fogser://home", "fogser://newtab"),
@@ -190,8 +191,8 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                         (Icon::Puzzle, "Extensions", "fogser://extensions", ""),
                     ];
                     for (icon, label, route, alt_route) in nav {
-                        let active =
-                            current_url == route || (!alt_route.is_empty() && current_url == alt_route);
+                        let active = current_url == route
+                            || (!alt_route.is_empty() && current_url == alt_route);
                         if nav_row(ui, icon, label, active, item_h, p).clicked() {
                             app.navigate_input(route, ctx);
                         }

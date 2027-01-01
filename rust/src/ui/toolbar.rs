@@ -97,15 +97,16 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                 // Compute exact space needed by right-side buttons so the omnibox never overlaps
                 let show_ext = app.state.settings.show_toolbar_extensions;
                 let show_dl = app.state.settings.show_toolbar_downloads;
-                let right_reserve = 82.0 // Settings pill
-                    + 36.0 // Avatar
-                    + 12.0 // Gap
+                let wide_toolbar = ui.available_width() >= 760.0;
+                let right_reserve = 36.0 // Avatar
+                    + 14.0 // Gap
+                    + if wide_toolbar { 174.0 } else { 0.0 } // Share + New Tab
                     + if show_ext { 34.0 } else { 0.0 }
                     + if show_dl { 34.0 } else { 0.0 };
 
                 let current_url = app.active_tab().url.clone();
                 let is_bookmarked = app.state.bookmarks.iter().any(|b| b.url == current_url);
-                let omni_w = (ui.available_width() - right_reserve).clamp(160.0, 820.0);
+                let omni_w = (ui.available_width() - right_reserve).clamp(160.0, 620.0);
 
                 Frame::new()
                     .fill(p.input)
@@ -321,8 +322,14 @@ pub fn render(app: &mut FogserApp, ctx: &egui::Context, p: &Palette) {
                         app.navigate_input("fogser://extensions", ctx);
                     }
 
-                    if toolbar_pill_button(ui, Some(Icon::Settings), "Settings", p).clicked() {
-                        app.navigate_input("fogser://settings", ctx);
+                    if wide_toolbar {
+                        if toolbar_pill_button(ui, Some(Icon::Plus), "New Tab", p).clicked() {
+                            app.new_tab("fogser://newtab");
+                        }
+                        if toolbar_pill_button(ui, Some(Icon::Share), "Share", p).clicked() {
+                            ctx.copy_text(current_url.clone());
+                            app.notify("Link copied to clipboard");
+                        }
                     }
                 });
             });

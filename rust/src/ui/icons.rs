@@ -1,8 +1,9 @@
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Layout,
-    Margin, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Vec2,
+    Margin, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, Vec2,
 };
 
+use crate::fonts;
 use crate::theme::Palette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,7 +154,24 @@ pub fn draw_fogser_logo(painter: &egui::Painter, rect: Rect, color: Color32) {
     painter.add(Shape::line(inner, Stroke::new((stroke_w * 0.8).max(1.1), color)));
 }
 
+/// Renders the real official Fogser PNG logo mark tinted to `color`, falling
+/// back to vector outlines if the embedded texture is unavailable.
+pub fn draw_logo_mark(
+    painter: &egui::Painter,
+    rect: Rect,
+    color: Color32,
+    tex: Option<&TextureHandle>,
+) {
+    if let Some(handle) = tex {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        painter.image(handle.id(), rect, uv, color);
+    } else {
+        draw_fogser_logo(painter, rect, color);
+    }
+}
+
 /// Allocates and renders the Fogser mark widget.
+#[allow(dead_code)]
 pub fn fogser_logo(ui: &mut egui::Ui, size: f32, color: Color32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -635,7 +653,11 @@ pub fn nav_row(
             pos2(rect.left() + 36.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(13.0),
+            if active {
+                fonts::semibold(13.0)
+            } else {
+                fonts::regular(13.0)
+            },
             text_color,
         );
     }
@@ -790,8 +812,7 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, p: &Palette) -> Response {
     ui.add(
         egui::Button::new(
             RichText::new(label)
-                .size(12.5)
-                .strong()
+                .font(fonts::semibold(12.5))
                 .color(p.btn_fg),
         )
         .fill(p.btn_bg)

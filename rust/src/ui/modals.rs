@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 use crate::app::FogserApp;
+use crate::fonts;
 use crate::models::{AuthUser, BookmarkItem, ExtensionItem, ShortcutItem};
 use crate::theme::Palette;
 use crate::ui::icons::{icon_button, primary_button, secondary_button, Icon};
@@ -309,8 +310,7 @@ fn modal_shell(
                     ui.horizontal_centered(|ui| {
                         ui.label(
                             RichText::new(title)
-                                .size(17.0)
-                                .strong()
+                                .font(fonts::semibold(17.0))
                                 .color(p.text_primary),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
