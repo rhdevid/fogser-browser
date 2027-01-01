@@ -1,0 +1,68 @@
+name: Build Web Preview
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths-ignore:
+      - "rust/**"
+      - ".github/workflows/build-rust.yml"
+  pull_request:
+    branches:
+      - main
+      - master
+    paths-ignore:
+      - "rust/**"
+      - ".github/workflows/build-rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Lint & Build Web App
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fogser-web-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 30

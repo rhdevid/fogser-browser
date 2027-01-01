@@ -1,0 +1,6 @@
+{
+  "name": "Fogser Browser",
+  "description": "Minimal dark-mode desktop browser shell with vertical tabs, split view, bookmarks, history, extensions, and exportable standalone HTML/CSS/JS source.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

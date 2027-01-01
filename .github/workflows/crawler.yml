@@ -1,0 +1,91 @@
+name: Fogser Hourly Crawler
+
+on:
+  schedule:
+    # Runs every hour at minute 0 (UTC)
+    - cron: "0 * * * *"
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: "Number of URLs to claim and crawl in this run"
+        required: false
+        default: "100"
+      workers:
+        description: "Number of concurrent crawler goroutines"
+        required: false
+        default: "50"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fogser-crawler
+  cancel-in-progress: false
+
+jobs:
+  crawl:
+    name: Run Concurrent Go Crawler
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: crawler-go/go.mod
+
+      - name: Resolve Go dependencies
+        working-directory: crawler-go
+        run: go mod tidy
+
+      - name: Execute crawler batch
+        working-directory: crawler-go
+        env:
+          TURSO_PAGES_URL: ${{ secrets.TURSO_PAGES_URL }}
+          TURSO_PAGES_TOKEN: ${{ secrets.TURSO_PAGES_TOKEN }}
+          TURSO_QUEUE_URL: ${{ secrets.TURSO_QUEUE_URL }}
+          TURSO_QUEUE_TOKEN: ${{ secrets.TURSO_QUEUE_TOKEN }}
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          GATEWAY_WORKER_URL: ${{ secrets.GATEWAY_WORKER_URL }}
+          GATEWAY_INGEST_TOKEN: ${{ secrets.GATEWAY_INGEST_TOKEN }}
+          WORKER_FALLBACK_URL: ${{ secrets.WORKER_FALLBACK_URL }}
+          FALLBACK_INGEST_TOKEN: ${{ secrets.FALLBACK_INGEST_TOKEN }}
+          SEED_URLS: ${{ secrets.SEED_URLS }}
+          CRAWL_BATCH_SIZE: ${{ github.event.inputs.batch_size || '100' }}
+          CRAWL_WORKERS: ${{ github.event.inputs.workers || '50' }}
+          CRAWL_MAX_DEPTH: "3"
+          CRAWL_MAX_RUNTIME_MIN: "20"
+          CRAWL_TIMEOUT_SEC: "15"
+        run: |
+          if [ -z "$TURSO_PAGES_URL" ] && [ -z "$TURSO_DATABASE_URL" ]; then
+            echo "Missing TURSO_PAGES_URL (or TURSO_DATABASE_URL) repository secret."
+            exit 1
+          fi
+          if [ -z "$TURSO_PAGES_TOKEN" ] && [ -z "$TURSO_AUTH_TOKEN" ]; then
+            echo "Missing TURSO_PAGES_TOKEN (or TURSO_AUTH_TOKEN) repository secret."
+            exit 1
+          fi
+          go run .
+
+      - name: Record last crawl timestamp
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ (run #${{ github.run_number }})" > last_crawl.txt
+
+      - name: Commit last_crawl.txt [skip ci]
+        run: |
+          git config user.name "fogser-crawler[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last_crawl.txt
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(crawl): update last_crawl.txt [skip ci]"
+          git push

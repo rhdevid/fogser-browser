@@ -1,0 +1,31 @@
+name = "fogser-api"
+main = "src/index.js"
+compatibility_date = "2025-02-01"
+
+[vars]
+ALLOWED_ORIGIN = "*"
+DEFAULT_LIMIT = "20"
+MAX_LIMIT = "50"
+CACHE_TTL_SECONDS = "600"
+# Non-secret URL pointing to your Account 2 fallback worker
+FALLBACK_WORKER_URL = "https://fogser-fallback.YOUR_SUBDOMAIN.workers.dev"
+# AI models for Fogser V1.0 RAG Assistant
+GROQ_MODEL = "llama-3.3-70b-versatile"
+CF_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+# Cloudflare D1 binding in Account 1 (images database)
+# Replace database_id after running: wrangler d1 create fogser-images
+[[d1_databases]]
+binding = "DB_IMAGES"
+database_name = "fogser-images"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Cloudflare Workers AI binding (automatic fallback when Groq is unavailable or rate-limited)
+[ai]
+binding = "AI"
+
+# Configure secrets via Wrangler CLI (NEVER commit real keys here):
+#   wrangler secret put TURSO_DATABASE_URL   (or TURSO_PAGES_URL)
+#   wrangler secret put TURSO_AUTH_TOKEN     (or TURSO_PAGES_TOKEN)
+#   wrangler secret put GROQ_API_KEY
+#   wrangler secret put INGEST_TOKEN

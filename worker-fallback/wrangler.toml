@@ -1,0 +1,18 @@
+name = "fogser-fallback"
+main = "src/index.js"
+compatibility_date = "2025-02-01"
+
+[vars]
+ALLOWED_ORIGIN = "*"
+DEFAULT_LIMIT = "20"
+MAX_LIMIT = "50"
+
+# Cloudflare D1 binding in Account 2 (fallback pages database)
+# Replace database_id after running: wrangler d1 create fogser-pages-fallback
+[[d1_databases]]
+binding = "DB_PAGES_FALLBACK"
+database_name = "fogser-pages-fallback"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Configure secret via CLI (NEVER commit real tokens here):
+#   wrangler secret put INGEST_TOKEN

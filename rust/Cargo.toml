@@ -1,0 +1,15 @@
+[package]
+name = "fogser-browser"
+version = "1.4.2"
+edition = "2021"
+description = "Fogser Browser - Native Rust desktop browser built with egui/eframe and wry WebView"
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+wry = "0.50"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+urlencoding = "2.1"
+chrono = "0.4"
