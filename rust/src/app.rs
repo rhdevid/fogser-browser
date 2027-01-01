@@ -389,6 +389,22 @@ impl eframe::App for FogserApp {
             let id = self.active_tab_id;
             self.close_tab(id);
         }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::L)) {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("fogser_omnibox")));
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::R)) {
+            let current = self.active_tab().url.clone();
+            if is_internal_url(&current) {
+                if is_search_url(&current) {
+                    let q = extract_search_query(&current);
+                    if !q.is_empty() {
+                        self.start_fogser_search(q, ctx);
+                    }
+                }
+            } else {
+                self.open_url_in_webview(&current);
+            }
+        }
 
         let system_dark = ctx.system_theme() != Some(egui::Theme::Light);
         let p = Palette::from_settings(&self.state.settings, system_dark);
@@ -401,11 +417,7 @@ impl eframe::App for FogserApp {
         let active_url = self.active_tab().url.clone();
 
         egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(p.viewport)
-                    .inner_margin(Margin::symmetric(20, 0)),
-            )
+            .frame(Frame::new().fill(p.viewport).inner_margin(Margin::same(0)))
             .show(ctx, |ui_area| {
                 let viewport_rect = ui_area.max_rect();
                 self.last_viewport_rect = Some(viewport_rect);
@@ -422,6 +434,7 @@ impl eframe::App for FogserApp {
                                     .strong()
                                     .color(p.text_primary),
                             );
+                            ui_area.add_space(6.0);
                             ui_area.label(
                                 RichText::new("Embedded wry child WebView is active on Windows (WebView2) and macOS (WKWebView) desktop builds.")
                                     .size(12.5)
@@ -454,7 +467,7 @@ impl eframe::App for FogserApp {
                 }
             });
 
-        ui::modals::render(self, ctx);
+        ui::modals::render(self, ctx, &p);
 
         if let Some((msg, shown_at)) = &self.toast {
             if shown_at.elapsed() < Duration::from_millis(2400) {
