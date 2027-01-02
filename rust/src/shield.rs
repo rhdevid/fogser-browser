@@ -171,12 +171,16 @@ fn split_url_host_and_path(url: &str) -> Option<(String, String)> {
     let without_scheme = lower
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))?;
-    let (authority, path_and_query) = match without_scheme.find('/') {
+    let (authority, path_and_query) = match without_scheme.find(['/', '?', '#']) {
         Some(idx) => {
             let (a, rest) = without_scheme.split_at(idx);
-            (a, rest)
+            if rest.starts_with('/') {
+                (a, rest)
+            } else {
+                (a, "/")
+            }
         }
-        None => (without_scheme.split(['?', '#']).next()?, "/"),
+        None => (without_scheme, "/"),
     };
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
     let host = host_port
