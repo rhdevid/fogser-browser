@@ -11,6 +11,7 @@ export interface NativeViewportPayload {
   width: number;
   height: number;
   zoom?: number;
+  navigate?: boolean;
 }
 
 export interface ShieldConfigPayload {
@@ -102,6 +103,7 @@ export function nativeViewportUpdate(payload: NativeViewportPayload): void {
     width: Math.max(1, Math.round(payload.width)),
     height: Math.max(1, Math.round(payload.height)),
     zoom: payload.zoom ?? 100,
+    navigate: Boolean(payload.navigate),
   });
 }
 

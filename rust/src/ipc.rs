@@ -26,6 +26,8 @@ pub enum IpcCommand {
         height: f64,
         #[serde(default = "default_zoom")]
         zoom: f64,
+        #[serde(default)]
+        navigate: bool,
     },
     ViewportHide,
     ViewportReload,

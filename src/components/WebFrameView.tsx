@@ -13,7 +13,23 @@ interface WebFrameViewProps {
   reloadKey: number;
   privacyShield: boolean;
   hiddenByOverlay?: boolean;
+  lastNativeUrl?: string | null;
   onLoaded: () => void;
+}
+
+function normalizeNavComparisonUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const isRoot = parsed.pathname === '' || parsed.pathname === '/';
+    const onlyEmptyQ =
+      parsed.search === '' || parsed.search === '?' || parsed.search === '?q=';
+    const pathAndQuery = isRoot && onlyEmptyQ ? '' : `${parsed.pathname}${parsed.search}`;
+    return `${parsed.protocol}//${parsed.host.toLowerCase()}${pathAndQuery}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
 }
 
 export function WebFrameView({
@@ -22,21 +38,36 @@ export function WebFrameView({
   reloadKey,
   privacyShield,
   hiddenByOverlay = false,
+  lastNativeUrl = null,
   onLoaded,
 }: WebFrameViewProps) {
   const scale = zoom / 100;
   const native = isNativeDesktop();
   const slotRef = useRef<HTMLDivElement>(null);
+  const lastNavigatedUrlRef = useRef<string | null>(null);
+  const latestRef = useRef({ url, zoom, hiddenByOverlay, lastNativeUrl });
+  latestRef.current = { url, zoom, hiddenByOverlay, lastNativeUrl };
+
+  // Hide native child WebView ONLY when this view actually unmounts (e.g. switching to Settings),
+  // never on every URL/zoom/reload change.
+  useEffect(() => {
+    if (!native) return;
+    return () => {
+      nativeViewportHide();
+    };
+  }, [native]);
 
   // In native desktop mode (tao + wry), synchronize the child native WebView
-  // bounds with this exact DOM slot so websites render without iframe limits.
+  // bounds with this exact DOM slot and only request navigation when the target
+  // URL genuinely changed from a non-native source.
   useEffect(() => {
     if (!native) return;
     const el = slotRef.current;
     if (!el) return;
 
     const pushBounds = () => {
-      if (hiddenByOverlay) {
+      const current = latestRef.current;
+      if (current.hiddenByOverlay) {
         nativeViewportHide();
         return;
       }
@@ -45,14 +76,28 @@ export function WebFrameView({
         nativeViewportHide();
         return;
       }
+      const normUrl = normalizeNavComparisonUrl(current.url);
+      const normNative = current.lastNativeUrl
+        ? normalizeNavComparisonUrl(current.lastNativeUrl)
+        : null;
+
+      let shouldNavigate = false;
+      if (normNative && normNative === normUrl) {
+        lastNavigatedUrlRef.current = normUrl;
+      } else if (lastNavigatedUrlRef.current !== normUrl) {
+        lastNavigatedUrlRef.current = normUrl;
+        shouldNavigate = true;
+      }
+
       nativeViewportUpdate({
         visible: true,
-        url,
+        url: normUrl || current.url,
         x: rect.left,
         y: rect.top,
         width: rect.width,
         height: rect.height,
-        zoom,
+        zoom: current.zoom,
+        navigate: shouldNavigate,
       });
     };
 
@@ -64,9 +109,8 @@ export function WebFrameView({
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', pushBounds);
-      nativeViewportHide();
     };
-  }, [native, url, zoom, reloadKey, hiddenByOverlay]);
+  }, [native, url, zoom, hiddenByOverlay, lastNativeUrl]);
 
   if (native) {
     return (

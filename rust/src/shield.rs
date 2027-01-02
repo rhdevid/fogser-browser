@@ -289,8 +289,16 @@ pub const CONTENT_SHIELD_BOOTSTRAP_JS: &str = r#"
   };
 
   // --- 1. SPA URL Observer (keeps desktop address bar synced on pushState searches) ---
+  const isTopFrame = (() => {
+    try {
+      return window.self === window.top;
+    } catch (_) {
+      return false;
+    }
+  })();
   let lastUrl = '';
   const notifyUrl = () => {
+    if (!isTopFrame) return;
     try {
       const current = String(window.location.href || '');
       if (!current || current === 'about:blank' || current === lastUrl) return;
@@ -298,17 +306,18 @@ pub const CONTENT_SHIELD_BOOTSTRAP_JS: &str = r#"
       postToHost({ cmd: 'url_changed', url: current });
     } catch (_) {}
   };
-  const wrapHistory = (fn) => function (...args) {
-    const res = fn.apply(this, args);
-    notifyUrl();
-    return res;
-  };
-  history.pushState = wrapHistory(history.pushState);
-  history.replaceState = wrapHistory(history.replaceState);
-  window.addEventListener('popstate', notifyUrl);
-  window.addEventListener('hashchange', notifyUrl);
-  window.addEventListener('DOMContentLoaded', notifyUrl);
-  notifyUrl();
+  if (isTopFrame) {
+    const wrapHistory = (fn) => function (...args) {
+      const res = fn.apply(this, args);
+      notifyUrl();
+      return res;
+    };
+    history.pushState = wrapHistory(history.pushState);
+    history.replaceState = wrapHistory(history.replaceState);
+    window.addEventListener('popstate', notifyUrl);
+    window.addEventListener('hashchange', notifyUrl);
+    window.addEventListener('DOMContentLoaded', notifyUrl);
+  }
 
   // --- 2. Fogser Shield Runtime Config ---
   const defaultCfg = {

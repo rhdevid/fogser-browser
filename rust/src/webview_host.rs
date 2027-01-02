@@ -1,4 +1,4 @@
-use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use tao::window::Window;
 use wry::{Rect, WebView, WebViewBuilder};
 
@@ -26,8 +26,10 @@ impl WebViewHost {
             let fixed = gtk::Fixed::new();
             fixed.set_hexpand(true);
             fixed.set_vexpand(true);
+            vbox.set_size_request(-1, -1);
+            fixed.set_size_request(-1, -1);
             vbox.pack_start(&fixed, true, true, 0);
-            fixed.show_all();
+            fixed.show();
             Self { fixed }
         }
         #[cfg(not(target_os = "linux"))]
@@ -57,8 +59,12 @@ pub fn make_rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
-pub fn window_logical_size(window: &Window) -> (f64, f64) {
+pub fn physical_to_logical(window: &Window, size: PhysicalSize<u32>) -> (f64, f64) {
     let scale = window.scale_factor();
-    let logical = window.inner_size().to_logical::<f64>(scale);
+    let logical = size.to_logical::<f64>(scale);
     (logical.width.max(1.0), logical.height.max(1.0))
+}
+
+pub fn window_logical_size(window: &Window) -> (f64, f64) {
+    physical_to_logical(window, window.inner_size())
 }

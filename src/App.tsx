@@ -147,6 +147,24 @@ function formatOmniboxDisplay(url: string, showFullUrl: boolean, searchWebUrl: s
   return getDomainLabel(url);
 }
 
+function normalizeHostedSearchUrl(url: string, searchWebUrl: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return searchWebUrl;
+  try {
+    const parsed = new URL(trimmed);
+    if (!isFogserSearchHost(parsed, searchWebUrl)) return trimmed;
+    const isRoot = parsed.pathname === '' || parsed.pathname === '/';
+    const onlyEmptyQ =
+      parsed.search === '' || parsed.search === '?' || parsed.search === '?q=';
+    if (isRoot && onlyEmptyQ && !parsed.hash) {
+      return searchWebUrl;
+    }
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
 export default function App() {
   const [settings, setSettings] = useState<BrowserSettings>(() => ({
     ...INITIAL_SETTINGS,
@@ -154,13 +172,38 @@ export default function App() {
   }));
   const nativeDesktop = useMemo(() => isNativeDesktop(), []);
   const searchWebUrl = useMemo(() => getNativeSearchWebUrl(), []);
+  const defaultHomeUrl = nativeDesktop ? searchWebUrl : 'fogser://newtab';
   const [tabs, setTabs] = useState<BrowserTab[]>(() => {
     const cliUrl = getInitialDesktopUrl();
     if (cliUrl) {
       return [createNewTab(cliUrl, getTitleForUrl(cliUrl))];
     }
+    const desktop = isNativeDesktop();
+    const home = desktop ? getNativeSearchWebUrl() : 'fogser://newtab';
     const saved = loadJson<BrowserTab[]>(STORAGE_KEYS.tabs, []);
-    return saved.length > 0 ? saved : [createNewTab('fogser://newtab', 'New Tab')];
+    if (saved.length === 0) {
+      return [createNewTab(home, getTitleForUrl(home))];
+    }
+    if (desktop) {
+      return saved.map((tab) => {
+        if (tab.url === 'fogser://newtab' || tab.url === 'fogser://home') {
+          return {
+            ...tab,
+            url: home,
+            title: getTitleForUrl(home),
+            history: tab.history.map((h) =>
+              h === 'fogser://newtab' || h === 'fogser://home' ? home : h
+            ),
+          };
+        }
+        const cleaned = normalizeHostedSearchUrl(tab.url, home);
+        if (cleaned !== tab.url) {
+          return { ...tab, url: cleaned, title: getTitleForUrl(cleaned) };
+        }
+        return tab;
+      });
+    }
+    return saved;
   });
   const [activeTabId, setActiveTabId] = useState<string>(() => {
     return window.localStorage.getItem(STORAGE_KEYS.activeTabId) || '';
@@ -203,7 +246,8 @@ export default function App() {
   const [windowMinimized, setWindowMinimized] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [floatingWindowOpen, setFloatingWindowOpen] = useState(false);
-  const [floatingUrl, setFloatingUrl] = useState('fogser://newtab');
+  const [floatingUrl, setFloatingUrl] = useState(defaultHomeUrl);
+  const [nativeSyncedUrl, setNativeSyncedUrl] = useState<{ tabId: string; url: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
@@ -376,15 +420,21 @@ export default function App() {
       if (event.type === 'maximized') {
         setWindowMaximized(event.value);
       } else if (event.type === 'content_navigated' && event.url) {
-        const nextTitle = getTitleForUrl(event.url);
+        const cleanUrl = normalizeHostedSearchUrl(event.url, searchWebUrl);
+        const nextTitle = getTitleForUrl(cleanUrl);
+        if (currentTabId) {
+          setNativeSyncedUrl({ tabId: currentTabId, url: cleanUrl });
+        }
         setTabs((prev) =>
           prev.map((tab) => {
             if (tab.id !== currentTabId) return tab;
-            if (tab.url === event.url) return tab;
-            const nextHistory = [...tab.history.slice(0, tab.historyIndex + 1), event.url];
+            if (normalizeHostedSearchUrl(tab.url, searchWebUrl) === cleanUrl) {
+              return tab.url === cleanUrl ? tab : { ...tab, url: cleanUrl, title: nextTitle };
+            }
+            const nextHistory = [...tab.history.slice(0, tab.historyIndex + 1), cleanUrl];
             return {
               ...tab,
-              url: event.url,
+              url: cleanUrl,
               title: nextTitle,
               history: nextHistory,
               historyIndex: nextHistory.length - 1,
@@ -397,13 +447,17 @@ export default function App() {
             {
               id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               title: nextTitle,
-              url: event.url,
+              url: cleanUrl,
               visitedAt: Date.now(),
             },
-            ...prev.filter((item, idx) => !(idx === 0 && item.url === event.url)),
+            ...prev.filter((item, idx) => !(idx === 0 && item.url === cleanUrl)),
           ].slice(0, 120)
         );
       } else if (event.type === 'content_loaded' && event.url) {
+        const cleanUrl = normalizeHostedSearchUrl(event.url, searchWebUrl);
+        if (currentTabId) {
+          setNativeSyncedUrl({ tabId: currentTabId, url: cleanUrl });
+        }
         setTabs((prev) =>
           prev.map((tab) => (tab.id === currentTabId ? { ...tab, isLoading: false } : tab))
         );
@@ -418,7 +472,7 @@ export default function App() {
         }));
       }
     });
-  }, [nativeDesktop, activeTab?.id, settings.defaultPageZoom]);
+  }, [nativeDesktop, activeTab?.id, searchWebUrl, settings.defaultPageZoom]);
 
   const anyOverlayOpen =
     shareMenuOpen ||
@@ -459,19 +513,25 @@ export default function App() {
 
   const resolveUrl = useCallback(
     (rawInput: string) => {
+      if (nativeDesktop && rawInput.trim() === '') {
+        return getNativeSearchWebUrl();
+      }
       const normalized = normalizeUrlInput(rawInput, settings.searchEngine);
       const upgraded =
         settings.httpsOnlyMode && normalized.startsWith('http://')
           ? normalized.replace(/^http:\/\//i, 'https://')
           : normalized;
+      if (nativeDesktop && upgraded === 'fogser://home') {
+        return getNativeSearchWebUrl();
+      }
       if (nativeDesktop && isSearchUrl(upgraded)) {
         const q = getSearchQueryFromUrl(upgraded).trim();
         const base = getNativeSearchWebUrl();
         return q ? `${base}/?q=${encodeURIComponent(q)}` : base;
       }
-      return upgraded;
+      return nativeDesktop ? normalizeHostedSearchUrl(upgraded, searchWebUrl) : upgraded;
     },
-    [nativeDesktop, settings.httpsOnlyMode, settings.searchEngine]
+    [nativeDesktop, searchWebUrl, settings.httpsOnlyMode, settings.searchEngine]
   );
 
   const navigateActive = useCallback(
@@ -499,6 +559,7 @@ export default function App() {
       addressInputRef.current?.blur();
       setMobileSidebarOpen(false);
       if (nativeDesktop && activeTab?.id) {
+        setNativeSyncedUrl((prev) => (prev?.tabId === activeTab.id ? null : prev));
         nativeResetTabBlocked(activeTab.id);
         setShieldBlockedByTab((prev) => ({ ...prev, [activeTab.id]: 0 }));
       }
@@ -513,20 +574,24 @@ export default function App() {
   );
 
   const handleNewTab = useCallback(
-    (url = 'fogser://newtab') => {
+    (url = defaultHomeUrl) => {
       const next = createNewTab(url, getTitleForUrl(url), settings.defaultPageZoom);
       setTabs((prev) => [...prev, next]);
       setActiveTabId(next.id);
       setMobileSidebarOpen(false);
     },
-    [settings.defaultPageZoom]
+    [defaultHomeUrl, settings.defaultPageZoom]
   );
 
   const handleCloseTab = useCallback(
     (id: string) => {
       setTabs((prev) => {
         if (prev.length <= 1) {
-          const reset = createNewTab('fogser://newtab', 'New Tab', settings.defaultPageZoom);
+          const reset = createNewTab(
+            defaultHomeUrl,
+            getTitleForUrl(defaultHomeUrl),
+            settings.defaultPageZoom
+          );
           setActiveTabId(reset.id);
           return [reset];
         }
@@ -539,10 +604,11 @@ export default function App() {
         return filtered;
       });
     },
-    [activeTab?.id, settings.defaultPageZoom]
+    [activeTab?.id, defaultHomeUrl, settings.defaultPageZoom]
   );
 
   const handleBack = useCallback(() => {
+    setNativeSyncedUrl((prev) => (prev?.tabId === activeTab?.id ? null : prev));
     setTabs((prev) =>
       prev.map((tab) => {
         if (tab.id !== activeTab.id || tab.historyIndex <= 0) return tab;
@@ -559,6 +625,7 @@ export default function App() {
   }, [activeTab?.id]);
 
   const handleForward = useCallback(() => {
+    setNativeSyncedUrl((prev) => (prev?.tabId === activeTab?.id ? null : prev));
     setTabs((prev) =>
       prev.map((tab) => {
         if (tab.id !== activeTab.id || tab.historyIndex >= tab.history.length - 1) return tab;
@@ -678,7 +745,7 @@ export default function App() {
   }, [showToast]);
 
   const handleResetAll = useCallback(() => {
-    const freshTab = createNewTab('fogser://newtab', 'New Tab', 100);
+    const freshTab = createNewTab(defaultHomeUrl, getTitleForUrl(defaultHomeUrl), 100);
     setTabs([freshTab]);
     setActiveTabId(freshTab.id);
     setShortcuts(INITIAL_SHORTCUTS);
@@ -689,7 +756,7 @@ export default function App() {
     setSettings(INITIAL_SETTINGS);
     setSplitView(false);
     showToast('Browser defaults restored');
-  }, [showToast]);
+  }, [defaultHomeUrl, showToast]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -750,6 +817,11 @@ export default function App() {
             reloadKey={isSecondary ? 0 : activeTab.reloadKey}
             privacyShield={privacyShield}
             hiddenByOverlay={anyOverlayOpen || isSecondary}
+            lastNativeUrl={
+              !isSecondary && nativeSyncedUrl?.tabId === activeTab.id
+                ? nativeSyncedUrl.url
+                : null
+            }
             onLoaded={() => {
               if (!isSecondary) {
                 setTabs((prev) =>
@@ -777,6 +849,31 @@ export default function App() {
     switch (url) {
       case 'fogser://newtab':
       case 'fogser://home':
+        if (nativeDesktop && url === 'fogser://home') {
+          return (
+            <WebFrameView
+              url={searchWebUrl}
+              zoom={isSecondary ? 100 : activeTab.zoom}
+              reloadKey={isSecondary ? 0 : activeTab.reloadKey}
+              privacyShield={privacyShield}
+              hiddenByOverlay={anyOverlayOpen || isSecondary}
+              lastNativeUrl={
+                !isSecondary && nativeSyncedUrl?.tabId === activeTab.id
+                  ? nativeSyncedUrl.url
+                  : null
+              }
+              onLoaded={() => {
+                if (!isSecondary) {
+                  setTabs((prev) =>
+                    prev.map((tab) =>
+                      tab.id === activeTab.id ? { ...tab, isLoading: false } : tab
+                    )
+                  );
+                }
+              }}
+            />
+          );
+        }
         return (
           <NewTabView
             userName={authUser ? authUser.name : settings.userName}
@@ -947,6 +1044,11 @@ export default function App() {
             reloadKey={isSecondary ? 0 : activeTab.reloadKey}
             privacyShield={privacyShield}
             hiddenByOverlay={nativeDesktop && (anyOverlayOpen || isSecondary)}
+            lastNativeUrl={
+              nativeDesktop && !isSecondary && nativeSyncedUrl?.tabId === activeTab.id
+                ? nativeSyncedUrl.url
+                : null
+            }
             onLoaded={() => {
               if (!isSecondary) {
                 setTabs((prev) =>
@@ -960,7 +1062,7 @@ export default function App() {
   };
 
   const navItems: Array<{ route: string; label: string; icon: React.ReactNode }> = [
-    { route: 'fogser://home', label: t.nav.home, icon: <Home className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
+    { route: nativeDesktop ? searchWebUrl : 'fogser://home', label: t.nav.home, icon: <Home className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
     { route: 'fogser://downloads', label: t.nav.downloads, icon: <Download className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
     { route: 'fogser://bookmarks', label: t.nav.bookmarks, icon: <Bookmark className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
     { route: 'fogser://history', label: t.nav.history, icon: <Clock className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
@@ -1118,7 +1220,7 @@ export default function App() {
           >
             <button
               type="button"
-              onClick={() => navigateActive('fogser://newtab')}
+              onClick={() => navigateActive(defaultHomeUrl)}
               className="flex items-center gap-2.5 text-[var(--text-primary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <FogserLogo className="w-[21px] h-[21px]" />
@@ -1192,7 +1294,11 @@ export default function App() {
 
             <nav className="space-y-0.5" aria-label="Browser navigation">
               {navItems.map((item) => {
-                const isActiveRoute = activeTab.url === item.route;
+                const isActiveRoute =
+                  activeTab.url === item.route ||
+                  (nativeDesktop &&
+                    item.route === searchWebUrl &&
+                    isBlankSearchHomeUrl(activeTab.url, searchWebUrl));
                 return (
                   <button
                     key={item.route}
@@ -1299,7 +1405,7 @@ export default function App() {
               {settings.showHomeButton && (
                 <button
                   type="button"
-                  onClick={() => navigateActive('fogser://newtab')}
+                  onClick={() => navigateActive(defaultHomeUrl)}
                   aria-label="Home"
                   className="w-7 h-7 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-colors cursor-pointer"
                 >
