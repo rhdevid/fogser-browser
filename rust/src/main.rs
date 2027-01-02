@@ -88,18 +88,19 @@ fn main() -> wry::Result<()> {
     );
 
     // Primary UI WebView: renders the entire frameless Fogser HTML/CSS/JS React shell.
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut ui_builder = WebViewBuilder::new()
         .with_background_color((13, 14, 16, 255))
         .with_custom_protocol("fogserapp".into(), move |_webview_id, request| {
             serve_app_asset(request)
         })
-        .with_initialization_script(init_script)
+        .with_initialization_script(&init_script)
         .with_ipc_handler(move |request| {
             let _ = proxy_ipc.send_event(UserEvent::Ipc(request.into_body()));
         })
         .with_bounds(make_rect(0.0, 0.0, init_w, init_h))
         .with_url(APP_ORIGIN_URL);
-    #[cfg(any(debug_assertions, feature = "devtools"))]
+    #[cfg(debug_assertions)]
     {
         ui_builder = ui_builder.with_devtools(true);
     }
@@ -117,12 +118,13 @@ fn main() -> wry::Result<()> {
     let source_for_nav = Arc::clone(&current_source_url);
 
     // Secondary child WebView: renders fogser.aurvezly.biz.id & external websites natively
-    // with Brave adblock-rust navigation blocking and isolated content IPC.
+    // with pure-Rust EasyList host/path blocking and isolated content IPC.
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut content_builder = WebViewBuilder::new()
         .with_visible(false)
         .with_bounds(make_rect(220.0, 52.0, (init_w - 220.0).max(1.0), (init_h - 52.0).max(1.0)))
         .with_url("about:blank")
-        .with_initialization_script(content_init_script)
+        .with_initialization_script(&content_init_script)
         .with_ipc_handler(move |request| {
             let raw = request.into_body();
             if let Some(msg) = parse_content_ipc(&raw) {
@@ -166,7 +168,7 @@ fn main() -> wry::Result<()> {
                 let _ = proxy_load.send_event(UserEvent::ContentLoaded(url));
             }
         });
-    #[cfg(any(debug_assertions, feature = "devtools"))]
+    #[cfg(debug_assertions)]
     {
         content_builder = content_builder.with_devtools(true);
     }

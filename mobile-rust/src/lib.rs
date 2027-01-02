@@ -132,7 +132,7 @@ pub fn run() {
         .with_custom_protocol("fogserapp".into(), move |_webview_id, request| {
             serve_app_asset(request)
         })
-        .with_initialization_script(init_script)
+        .with_initialization_script(&init_script)
         .with_url(APP_ORIGIN_URL)
         .build(&window)
         .expect("failed to build Fogser mobile wry WebView");
