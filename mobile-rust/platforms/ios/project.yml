@@ -1,0 +1,54 @@
+name: FogserBrowser
+options:
+  bundleIdPrefix: id.biz.aurvezly
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+
+targets:
+  FogserBrowser:
+    type: application
+    platform: iOS
+    sources:
+      - FogserHost
+    info:
+      path: FogserHost/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: id.biz.aurvezly.fogser
+        PRODUCT_NAME: FogserBrowser
+        INFOPLIST_FILE: FogserHost/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: FogserHost/Bridging-Header.h
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_BITCODE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/../../target/aarch64-apple-ios/release"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lfogser_mobile"
+          - "-framework"
+          - "WebKit"
+          - "-framework"
+          - "UIKit"
+          - "-framework"
+          - "Foundation"
+          - "-framework"
+          - "CoreGraphics"
+          - "-framework"
+          - "QuartzCore"
+          - "-framework"
+          - "CoreText"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "SystemConfiguration"
+          - "-lc++"
+          - "-lresolv"
+          - "-liconv"

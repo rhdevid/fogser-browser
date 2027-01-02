@@ -88,7 +88,7 @@ fn main() -> wry::Result<()> {
     );
 
     // Primary UI WebView: renders the entire frameless Fogser HTML/CSS/JS React shell.
-    let ui_builder = WebViewBuilder::new()
+    let mut ui_builder = WebViewBuilder::new()
         .with_background_color((13, 14, 16, 255))
         .with_custom_protocol("fogserapp".into(), move |_webview_id, request| {
             serve_app_asset(request)
@@ -98,8 +98,11 @@ fn main() -> wry::Result<()> {
             let _ = proxy_ipc.send_event(UserEvent::Ipc(request.into_body()));
         })
         .with_bounds(make_rect(0.0, 0.0, init_w, init_h))
-        .with_url(APP_ORIGIN_URL)
-        .with_devtools(cfg!(debug_assertions));
+        .with_url(APP_ORIGIN_URL);
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        ui_builder = ui_builder.with_devtools(true);
+    }
 
     let ui_webview = host.build_child(ui_builder, &window)?;
 
@@ -115,7 +118,7 @@ fn main() -> wry::Result<()> {
 
     // Secondary child WebView: renders fogser.aurvezly.biz.id & external websites natively
     // with Brave adblock-rust navigation blocking and isolated content IPC.
-    let content_builder = WebViewBuilder::new()
+    let mut content_builder = WebViewBuilder::new()
         .with_visible(false)
         .with_bounds(make_rect(220.0, 52.0, (init_w - 220.0).max(1.0), (init_h - 52.0).max(1.0)))
         .with_url("about:blank")
@@ -162,8 +165,11 @@ fn main() -> wry::Result<()> {
             if matches!(event, PageLoadEvent::Finished) && url != "about:blank" {
                 let _ = proxy_load.send_event(UserEvent::ContentLoaded(url));
             }
-        })
-        .with_devtools(cfg!(debug_assertions));
+        });
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        content_builder = content_builder.with_devtools(true);
+    }
 
     let content_webview = host.build_child(content_builder, &window)?;
 

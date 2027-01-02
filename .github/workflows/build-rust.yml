@@ -109,7 +109,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/release/${{ matrix.binary }}" "dist/${{ matrix.binary }}"
           Compress-Archive -Path "dist/${{ matrix.binary }}" -DestinationPath "dist/${{ matrix.artifact }}-portable.zip" -Force
-          & "C:\Program Files (x86)\NSIS\makensis.exe" "installer\fogser-setup.nsi"
+          $makensisCmd = Get-Command makensis -ErrorAction SilentlyContinue
+          $makensis = if ($makensisCmd) { $makensisCmd.Source } else { "C:\Program Files (x86)\NSIS\makensis.exe" }
+          if (-not (Test-Path $makensis)) {
+            throw "makensis.exe not found at $makensis"
+          }
+          & $makensis "installer\fogser-setup.nsi"
+          if ($LASTEXITCODE -ne 0) {
+            throw "NSIS installer build failed with exit code $LASTEXITCODE"
+          }
 
       - name: Package .app bundle with icon.icns (macOS)
         if: runner.os == 'macOS'

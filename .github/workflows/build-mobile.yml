@@ -1,4 +1,4 @@
-name: Build Fogser Mobile (Android & iOS)
+name: Build Fogser Mobile (Pure Rust tao + wry)
 
 on:
   push:
@@ -13,12 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-build-${{ github.ref }}
+  group: mobile-tao-wry-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-android:
-    name: Build Android APK
+    name: Build Android APK (pure tao + wry)
     runs-on: ubuntu-latest
 
     steps:
@@ -35,52 +35,88 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Build web dist/
+      - name: Build frontend dist/ (embedded into Rust binary)
+        shell: bash
         run: |
           if [ -f bun.lock ]; then
             bun install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
           else
             npm install
           fi
           npm run build
 
-      - name: Install Capacitor & generate Android project
-        working-directory: mobile
-        run: |
-          npm install
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
-          npx capacitor-assets generate --android --assetPath assets
-          npx cap sync android
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
-      - name: Build Android APK (Debug/Installable)
-        working-directory: mobile/android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
 
-      - name: Rename APK
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform, build-tools & NDK
+        shell: bash
         run: |
-          mkdir -p mobile/dist
-          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk mobile/dist/fogser-browser-android.apk
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain (Android arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "mobile-rust -> target"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Compile pure tao + wry library (libfogser_mobile.so)
+        working-directory: mobile-rust
+        shell: bash
+        env:
+          WRY_ANDROID_PACKAGE: id.biz.aurvezly.fogser
+          WRY_ANDROID_LIBRARY: fogser_mobile
+        run: |
+          export WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$PWD/platforms/android/app/src/main/kotlin/id/biz/aurvezly/fogser"
+          mkdir -p "$WRY_ANDROID_KOTLIN_FILES_OUT_DIR"
+          mkdir -p platforms/android/app/src/main/jniLibs
+          cargo ndk -t arm64-v8a -o platforms/android/app/src/main/jniLibs build --release
+          ls -lh "$WRY_ANDROID_KOTLIN_FILES_OUT_DIR"
+          ls -lh platforms/android/app/src/main/jniLibs/arm64-v8a
+
+      - name: Build Android APK with Gradle
+        working-directory: mobile-rust/platforms/android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Collect Android APK
+        shell: bash
+        run: |
+          mkdir -p dist-mobile
+          cp mobile-rust/platforms/android/app/build/outputs/apk/debug/app-debug.apk dist-mobile/fogser-browser-android-tao-wry.apk
+          ls -lh dist-mobile/fogser-browser-android-tao-wry.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fogser-browser-android-apk
-          path: mobile/dist/fogser-browser-android.apk
+          name: fogser-browser-android-tao-wry-apk
+          path: dist-mobile/fogser-browser-android-tao-wry.apk
           if-no-files-found: error
           retention-days: 30
 
   build-ios:
-    name: Build iOS App (Unsigned)
+    name: Build iOS IPA Unsigned (pure tao + wry)
     runs-on: macos-latest
 
     steps:
@@ -97,43 +133,63 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Build web dist/
+      - name: Build frontend dist/ (embedded into Rust binary)
+        shell: bash
         run: |
           if [ -f bun.lock ]; then
             bun install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
           else
             npm install
           fi
           npm run build
 
-      - name: Install Capacitor & generate iOS project
-        working-directory: mobile
-        run: |
-          npm install
-          if [ ! -d ios ]; then
-            npx cap add ios
-          fi
-          npx capacitor-assets generate --ios --assetPath assets
-          npx cap sync ios
+      - name: Setup Rust toolchain (iOS arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
 
-      - name: Build unsigned iOS simulator/archive bundle
-        working-directory: mobile/ios/App
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "mobile-rust -> target"
+
+      - name: Compile pure tao + wry staticlib (libfogser_mobile.a)
+        working-directory: mobile-rust
         run: |
-          xcodebuild -workspace App.xcworkspace \
-            -scheme App \
+          cargo build --lib --release --target aarch64-apple-ios
+          ls -lh target/aarch64-apple-ios/release/libfogser_mobile.a
+
+      - name: Install XcodeGen & generate iOS project
+        working-directory: mobile-rust/platforms/ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned iOS Release bundle (ipa)
+        working-directory: mobile-rust/platforms/ios
+        shell: bash
+        run: |
+          xcodebuild \
+            -project FogserBrowser.xcodeproj \
+            -scheme FogserBrowser \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             build
-          mkdir -p ../../dist/Payload
-          cp -r build/Build/Products/Release-iphoneos/App.app ../../dist/Payload/
-          cd ../../dist && zip -r fogser-browser-ios-unsigned.ipa Payload
+          mkdir -p ../../../dist-mobile/Payload
+          cp -r build/Build/Products/Release-iphoneos/FogserBrowser.app ../../../dist-mobile/Payload/
+          cd ../../../dist-mobile && zip -r fogser-browser-ios-tao-wry-unsigned.ipa Payload
+          ls -lh fogser-browser-ios-tao-wry-unsigned.ipa
 
       - name: Upload iOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fogser-browser-ios-unsigned
-          path: mobile/dist/fogser-browser-ios-unsigned.ipa
+          name: fogser-browser-ios-tao-wry-unsigned
+          path: dist-mobile/fogser-browser-ios-tao-wry-unsigned.ipa
           if-no-files-found: error
           retention-days: 30

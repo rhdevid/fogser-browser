@@ -135,7 +135,7 @@ pub struct FogserShield {
 impl FogserShield {
     pub fn new() -> Self {
         let mut filter_set = FilterSet::new(true);
-        filter_set.add_filters(FILTER_RULES, ParseOptions::default());
+        filter_set.add_filters(FILTER_RULES.iter().copied(), ParseOptions::default());
         let engine = Engine::from_filter_set(filter_set, true);
         Self {
             engine,
