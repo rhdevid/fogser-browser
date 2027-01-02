@@ -158,17 +158,18 @@ fn _start_app() {
 }
 
 #[cfg(target_os = "android")]
-tao::android_binding!(
-    id_biz_aurvezly,
-    fogser,
-    WryActivity,
-    wry::android_setup,
-    _start_app,
-    tao
-);
-
-#[cfg(target_os = "android")]
-wry::android_binding!(id_biz_aurvezly, fogser);
+#[no_mangle]
+pub extern "C" fn _fogser_android_bindings() {
+    tao::android_binding!(
+        id_biz_aurvezly,
+        fogser,
+        WryActivity,
+        wry::android_setup,
+        _start_app,
+        tao
+    );
+    wry::android_binding!(id_biz_aurvezly, fogser);
+}
 
 #[cfg(target_os = "ios")]
 #[no_mangle]
