@@ -2,111 +2,75 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 )
 
-// D1IngestClient replicates images to worker-gateway (/ingest-images, Account 1) and
-// pages to worker-fallback (/ingest-pages, Account 2) using authenticated Bearer requests.
-type D1IngestClient struct {
-	gatewayURL    string
-	gatewayToken  string
-	fallbackURL   string
-	fallbackToken string
-	client        *http.Client
-}
-
-func NewD1IngestClient(gatewayURL, gatewayToken, fallbackURL, fallbackToken string, timeout time.Duration) *D1IngestClient {
-	return &D1IngestClient{
-		gatewayURL:    strings.TrimRight(strings.TrimSpace(gatewayURL), "/"),
-		gatewayToken:  strings.TrimSpace(gatewayToken),
-		fallbackURL:   strings.TrimRight(strings.TrimSpace(fallbackURL), "/"),
-		fallbackToken: strings.TrimSpace(fallbackToken),
-		client:        &http.Client{Timeout: timeout},
+func postJSONWithBearer(targetURL string, token string, payload any) error {
+	base := strings.TrimRight(strings.TrimSpace(targetURL), "/")
+	if base == "" || strings.TrimSpace(token) == "" {
+		return nil
 	}
-}
-
-func (c *D1IngestClient) postJSON(ctx context.Context, endpoint, token string, payload interface{}) error {
-	body, err := json.Marshal(payload)
+	data, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("marshal ingest payload: %w", err)
+		return err
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, base+"/ingest", bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("build ingest request: %w", err)
+		return err
 	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := c.client.Do(req)
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("ingest request failed: %w", err)
+		return err
 	}
 	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("ingest HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return fmt.Errorf("ingest %s returned HTTP %d", base, resp.StatusCode)
 	}
 	return nil
 }
 
-// PushImages sends image records with valid alt text to worker-gateway (/ingest-images).
-func (c *D1IngestClient) PushImages(ctx context.Context, images []ImageRecord) (int, error) {
-	if len(images) == 0 || c.gatewayURL == "" || c.gatewayToken == "" {
-		return 0, nil
+func pushImagesToGateway(cfg Config, images []CrawledImage) error {
+	if len(images) == 0 || cfg.GatewayWorkerURL == "" || cfg.GatewayIngestToken == "" {
+		return nil
 	}
-
-	const batchSize = 150
-	endpoint := c.gatewayURL + "/ingest-images"
-	pushed := 0
-
-	for i := 0; i < len(images); i += batchSize {
-		end := i + batchSize
+	const chunk = 100
+	for i := 0; i < len(images); i += chunk {
+		end := i + chunk
 		if end > len(images) {
 			end = len(images)
 		}
-		payload := struct {
-			Images []ImageRecord `json:"images"`
-		}{Images: images[i:end]}
-
-		if err := c.postJSON(ctx, endpoint, c.gatewayToken, payload); err != nil {
-			return pushed, err
+		if err := postJSONWithBearer(cfg.GatewayWorkerURL, cfg.GatewayIngestToken, map[string]any{
+			"images": images[i:end],
+		}); err != nil {
+			return err
 		}
-		pushed += end - i
 	}
-	return pushed, nil
+	return nil
 }
 
-// PushPagesFallback replicates page batches to worker-fallback (/ingest-pages).
-func (c *D1IngestClient) PushPagesFallback(ctx context.Context, pages []PageRecord) (int, error) {
-	if len(pages) == 0 || c.fallbackURL == "" || c.fallbackToken == "" {
-		return 0, nil
+func pushPagesToFallback(cfg Config, pages []CrawledPage) error {
+	if len(pages) == 0 || cfg.FallbackWorkerURL == "" || cfg.FallbackIngestToken == "" {
+		return nil
 	}
-
-	const batchSize = 50
-	endpoint := c.fallbackURL + "/ingest-pages"
-	pushed := 0
-
-	for i := 0; i < len(pages); i += batchSize {
-		end := i + batchSize
+	const chunk = 100
+	for i := 0; i < len(pages); i += chunk {
+		end := i + chunk
 		if end > len(pages) {
 			end = len(pages)
 		}
-		payload := struct {
-			Pages []PageRecord `json:"pages"`
-		}{Pages: pages[i:end]}
-
-		if err := c.postJSON(ctx, endpoint, c.fallbackToken, payload); err != nil {
-			return pushed, err
+		if err := postJSONWithBearer(cfg.FallbackWorkerURL, cfg.FallbackIngestToken, map[string]any{
+			"pages": pages[i:end],
+		}); err != nil {
+			return err
 		}
-		pushed += end - i
 	}
-	return pushed, nil
+	return nil
 }

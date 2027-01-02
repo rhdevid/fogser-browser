@@ -19,6 +19,8 @@ import {
   Search,
   Settings,
   Share,
+  Shield,
+  ShieldOff,
   Square,
   Star,
   X,
@@ -54,11 +56,33 @@ import {
   normalizeUrlInput,
 } from './utils/url';
 import { triggerFileDownload } from './utils/standaloneSource';
+import {
+  getInitialDesktopUrl,
+  getNativeSearchWebUrl,
+  isNativeDesktop,
+  nativeClose,
+  nativeDragResize,
+  nativeDragWindow,
+  nativeMinimize,
+  nativeNewWindow,
+  nativeResetTabBlocked,
+  nativeSetActiveTab,
+  nativeToggleMaximize,
+  nativeUpdateShieldSettings,
+  nativeViewportHide,
+  nativeViewportReload,
+  subscribeNativeEvents,
+  type ResizeDirection,
+} from './utils/nativeBridge';
+import { getTranslations } from './utils/i18n';
 import { FogserLogo } from './components/FogserLogo';
 import { NewTabView } from './components/NewTabView';
 import { AddShortcutModal } from './components/AddShortcutModal';
 import { AuthModal } from './components/AuthModal';
 import { FogserSearchView } from './components/FogserSearchView';
+import { OfflinePage } from './components/OfflinePage';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { WebFrameView } from './components/WebFrameView';
 import {
   BookmarksView,
@@ -79,12 +103,62 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
+function isFogserSearchHost(parsed: URL, searchWebUrl: string): boolean {
+  try {
+    const base = new URL(searchWebUrl);
+    const stripWww = (host: string) => host.toLowerCase().replace(/^www\./, '');
+    return stripWww(parsed.hostname) === stripWww(base.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isBlankSearchHomeUrl(url: string, searchWebUrl: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (isSearchUrl(trimmed)) {
+    return getSearchQueryFromUrl(trimmed).trim().length === 0;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!isFogserSearchHost(parsed, searchWebUrl)) return false;
+    const isRootPath = parsed.pathname === '' || parsed.pathname === '/';
+    const hasSearchQuery = Array.from(parsed.searchParams.entries()).some(
+      ([key, value]) => key !== 'q' || value.trim().length > 0
+    );
+    return isRootPath && !hasSearchQuery && !parsed.hash;
+  } catch {
+    return false;
+  }
+}
+
+function formatOmniboxDisplay(url: string, showFullUrl: boolean, searchWebUrl: string): string {
+  if (isBlankSearchHomeUrl(url, searchWebUrl)) return '';
+  if (showFullUrl) return url;
+  try {
+    const parsed = new URL(url);
+    if (isFogserSearchHost(parsed, searchWebUrl)) {
+      const host = parsed.hostname.replace(/^www\./, '');
+      return `${host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+  } catch {
+    // Fall back to domain label
+  }
+  return getDomainLabel(url);
+}
+
 export default function App() {
   const [settings, setSettings] = useState<BrowserSettings>(() => ({
     ...INITIAL_SETTINGS,
     ...loadJson<Partial<BrowserSettings>>(STORAGE_KEYS.settings, {}),
   }));
+  const nativeDesktop = useMemo(() => isNativeDesktop(), []);
+  const searchWebUrl = useMemo(() => getNativeSearchWebUrl(), []);
   const [tabs, setTabs] = useState<BrowserTab[]>(() => {
+    const cliUrl = getInitialDesktopUrl();
+    if (cliUrl) {
+      return [createNewTab(cliUrl, getTitleForUrl(cliUrl))];
+    }
     const saved = loadJson<BrowserTab[]>(STORAGE_KEYS.tabs, []);
     return saved.length > 0 ? saved : [createNewTab('fogser://newtab', 'New Tab')];
   });
@@ -121,10 +195,13 @@ export default function App() {
   const [shortcutModalOpen, setShortcutModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [shieldMenuOpen, setShieldMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [shieldBlockedByTab, setShieldBlockedByTab] = useState<Record<string, number>>({});
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [windowClosed, setWindowClosed] = useState(false);
   const [windowMinimized, setWindowMinimized] = useState(false);
+  const [windowMaximized, setWindowMaximized] = useState(false);
   const [floatingWindowOpen, setFloatingWindowOpen] = useState(false);
   const [floatingUrl, setFloatingUrl] = useState('fogser://newtab');
   const [toast, setToast] = useState<string | null>(null);
@@ -132,12 +209,22 @@ export default function App() {
 
   const addressInputRef = useRef<HTMLInputElement>(null);
   const shareRef = useRef<HTMLDivElement>(null);
+  const shieldRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const t = useMemo(() => getTranslations(settings.language), [settings.language]);
+  const onlineStatus = useOnlineStatus();
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) || tabs[0],
     [tabs, activeTabId]
+  );
+
+  const activeTabBlockedCount = activeTab ? shieldBlockedByTab[activeTab.id] || 0 : 0;
+  const totalBlockedCount = useMemo(
+    () => Object.values(shieldBlockedByTab).reduce((sum, n) => sum + n, 0),
+    [shieldBlockedByTab]
   );
 
   const focusMode = useMemo(
@@ -235,14 +322,43 @@ export default function App() {
 
   useEffect(() => {
     if (!addressFocused && activeTab) {
-      setAddressDraft(settings.showFullUrl ? activeTab.url : getDomainLabel(activeTab.url));
+      setAddressDraft(formatOmniboxDisplay(activeTab.url, settings.showFullUrl, searchWebUrl));
     }
-  }, [activeTab, addressFocused, settings.showFullUrl]);
+  }, [activeTab, addressFocused, settings.showFullUrl, searchWebUrl]);
+
+  useEffect(() => {
+    document.documentElement.lang = t.localeCode;
+  }, [t.localeCode]);
+
+  // Sync Fogser Shield configuration and active tab ID to the native Rust engine
+  useEffect(() => {
+    if (!nativeDesktop) return;
+    nativeUpdateShieldSettings({
+      shield_enabled: settings.shieldEnabled,
+      block_ads: settings.shieldBlockAds,
+      block_youtube_ads: settings.shieldBlockYoutubeAds,
+      block_cookies: settings.shieldBlockCookies,
+    });
+  }, [
+    nativeDesktop,
+    settings.shieldEnabled,
+    settings.shieldBlockAds,
+    settings.shieldBlockYoutubeAds,
+    settings.shieldBlockCookies,
+  ]);
+
+  useEffect(() => {
+    if (!nativeDesktop || !activeTab?.id) return;
+    nativeSetActiveTab(activeTab.id);
+  }, [nativeDesktop, activeTab?.id]);
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (shareRef.current && !shareRef.current.contains(e.target as Node)) {
         setShareMenuOpen(false);
+      }
+      if (shieldRef.current && !shieldRef.current.contains(e.target as Node)) {
+        setShieldMenuOpen(false);
       }
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
         setProfileMenuOpen(false);
@@ -251,6 +367,75 @@ export default function App() {
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
+
+  // Receive window & child WebView events from the native tao + wry host
+  useEffect(() => {
+    if (!nativeDesktop) return;
+    const currentTabId = activeTab?.id;
+    return subscribeNativeEvents((event) => {
+      if (event.type === 'maximized') {
+        setWindowMaximized(event.value);
+      } else if (event.type === 'content_navigated' && event.url) {
+        const nextTitle = getTitleForUrl(event.url);
+        setTabs((prev) =>
+          prev.map((tab) => {
+            if (tab.id !== currentTabId) return tab;
+            if (tab.url === event.url) return tab;
+            const nextHistory = [...tab.history.slice(0, tab.historyIndex + 1), event.url];
+            return {
+              ...tab,
+              url: event.url,
+              title: nextTitle,
+              history: nextHistory,
+              historyIndex: nextHistory.length - 1,
+              isLoading: true,
+            };
+          })
+        );
+        setHistory((prev) =>
+          [
+            {
+              id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              title: nextTitle,
+              url: event.url,
+              visitedAt: Date.now(),
+            },
+            ...prev.filter((item, idx) => !(idx === 0 && item.url === event.url)),
+          ].slice(0, 120)
+        );
+      } else if (event.type === 'content_loaded' && event.url) {
+        setTabs((prev) =>
+          prev.map((tab) => (tab.id === currentTabId ? { ...tab, isLoading: false } : tab))
+        );
+      } else if (event.type === 'open_url' && event.url) {
+        const next = createNewTab(event.url, getTitleForUrl(event.url), settings.defaultPageZoom);
+        setTabs((prev) => [...prev, next]);
+        setActiveTabId(next.id);
+      } else if (event.type === 'shield_blocked') {
+        setShieldBlockedByTab((prev) => ({
+          ...prev,
+          [event.tabId]: event.count,
+        }));
+      }
+    });
+  }, [nativeDesktop, activeTab?.id, settings.defaultPageZoom]);
+
+  const anyOverlayOpen =
+    shareMenuOpen ||
+    shieldMenuOpen ||
+    profileMenuOpen ||
+    shortcutModalOpen ||
+    authModalOpen ||
+    floatingWindowOpen ||
+    mobileSidebarOpen ||
+    splitView;
+
+  useEffect(() => {
+    if (!nativeDesktop) return;
+    if (anyOverlayOpen || (isInternalUrl(activeTab.url) && !isSearchUrl(activeTab.url))) {
+      nativeViewportHide();
+    }
+  }, [nativeDesktop, anyOverlayOpen, activeTab.url]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -275,12 +460,18 @@ export default function App() {
   const resolveUrl = useCallback(
     (rawInput: string) => {
       const normalized = normalizeUrlInput(rawInput, settings.searchEngine);
-      if (settings.httpsOnlyMode && normalized.startsWith('http://')) {
-        return normalized.replace(/^http:\/\//i, 'https://');
+      const upgraded =
+        settings.httpsOnlyMode && normalized.startsWith('http://')
+          ? normalized.replace(/^http:\/\//i, 'https://')
+          : normalized;
+      if (nativeDesktop && isSearchUrl(upgraded)) {
+        const q = getSearchQueryFromUrl(upgraded).trim();
+        const base = getNativeSearchWebUrl();
+        return q ? `${base}/?q=${encodeURIComponent(q)}` : base;
       }
-      return normalized;
+      return upgraded;
     },
-    [settings.httpsOnlyMode, settings.searchEngine]
+    [nativeDesktop, settings.httpsOnlyMode, settings.searchEngine]
   );
 
   const navigateActive = useCallback(
@@ -304,9 +495,13 @@ export default function App() {
         })
       );
 
-      setAddressDraft(nextUrl);
+      setAddressDraft(formatOmniboxDisplay(nextUrl, settings.showFullUrl, searchWebUrl));
       addressInputRef.current?.blur();
       setMobileSidebarOpen(false);
+      if (nativeDesktop && activeTab?.id) {
+        nativeResetTabBlocked(activeTab.id);
+        setShieldBlockedByTab((prev) => ({ ...prev, [activeTab.id]: 0 }));
+      }
       // Record History only when visiting external websites or performing a Fogser Search
       const isRealSearch =
         isSearchUrl(nextUrl) && getSearchQueryFromUrl(nextUrl).trim().length > 0;
@@ -314,7 +509,7 @@ export default function App() {
         recordHistory(nextUrl, nextTitle);
       }
     },
-    [activeTab?.id, recordHistory, resolveUrl]
+    [activeTab?.id, nativeDesktop, recordHistory, resolveUrl, searchWebUrl, settings.showFullUrl]
   );
 
   const handleNewTab = useCallback(
@@ -380,14 +575,18 @@ export default function App() {
   }, [activeTab?.id]);
 
   const handleReload = useCallback(() => {
+    const hosted = !isInternalUrl(activeTab.url) || (nativeDesktop && isSearchUrl(activeTab.url));
+    if (nativeDesktop && hosted) {
+      nativeViewportReload();
+    }
     setTabs((prev) =>
       prev.map((tab) =>
         tab.id === activeTab.id
-          ? { ...tab, reloadKey: tab.reloadKey + 1, isLoading: !isInternalUrl(tab.url) }
+          ? { ...tab, reloadKey: tab.reloadKey + 1, isLoading: hosted }
           : tab
       )
     );
-  }, [activeTab?.id]);
+  }, [activeTab?.id, activeTab?.url, nativeDesktop]);
 
   const handleCycleZoom = useCallback(() => {
     const steps = [80, 90, 100, 110, 125];
@@ -523,7 +722,44 @@ export default function App() {
       ? (nextUrl: string) => onNavigateOverride(resolveUrl(nextUrl))
       : navigateActive;
 
+    const isRemoteOrSearch = isSearchUrl(url) || (!isInternalUrl(url) && /^https?:\/\//i.test(url));
+    if (isRemoteOrSearch && (!onlineStatus.isOnline || onlineStatus.networkChanged)) {
+      return (
+        <OfflinePage
+          errorCode={onlineStatus.errorCode}
+          targetUrl={url}
+          connectionType={onlineStatus.connectionType}
+          locale={t.localeCode}
+          onRetry={() => {
+            onlineStatus.clearNetworkChanged();
+            handleReload();
+          }}
+        />
+      );
+    }
+
     if (isSearchUrl(url)) {
+      if (nativeDesktop) {
+        const q = getSearchQueryFromUrl(url).trim();
+        const base = getNativeSearchWebUrl();
+        const hostedUrl = q ? `${base}/?q=${encodeURIComponent(q)}` : base;
+        return (
+          <WebFrameView
+            url={hostedUrl}
+            zoom={isSecondary ? 100 : activeTab.zoom}
+            reloadKey={isSecondary ? 0 : activeTab.reloadKey}
+            privacyShield={privacyShield}
+            hiddenByOverlay={anyOverlayOpen || isSecondary}
+            onLoaded={() => {
+              if (!isSecondary) {
+                setTabs((prev) =>
+                  prev.map((tab) => (tab.id === activeTab.id ? { ...tab, isLoading: false } : tab))
+                );
+              }
+            }}
+          />
+        );
+      }
       return (
         <FogserSearchView
           query={getSearchQueryFromUrl(url)}
@@ -548,6 +784,7 @@ export default function App() {
             showKeyboardHint={settings.showKeyboardHint}
             focusMode={focusMode}
             readerTint={readerTint}
+            language={settings.language}
             onSearch={openFn}
             onOpenShortcut={(target) => {
               if (!isSecondary && settings.openShortcutsInNewTab) {
@@ -567,6 +804,7 @@ export default function App() {
           <BookmarksView
             bookmarks={bookmarks}
             readerTint={readerTint}
+            language={settings.language}
             onOpen={openFn}
             onAdd={(title, rawUrl, folder: BookmarkFolder) => {
               const normalized = resolveUrl(rawUrl);
@@ -617,6 +855,7 @@ export default function App() {
           <HistoryView
             history={history}
             readerTint={readerTint}
+            language={settings.language}
             onOpen={openFn}
             onRemove={(id) => setHistory((prev) => prev.filter((h) => h.id !== id))}
             onClearAll={() => {
@@ -630,6 +869,7 @@ export default function App() {
           <DownloadsView
             downloads={downloads}
             readerTint={readerTint}
+            language={settings.language}
             onExportHtml={handleDownloadExport}
             onRemove={(id) => setDownloads((prev) => prev.filter((d) => d.id !== id))}
             onClearAll={() => {
@@ -644,6 +884,7 @@ export default function App() {
             extensions={extensions}
             developerMode={settings.developerMode}
             readerTint={readerTint}
+            language={settings.language}
             onToggleDeveloperMode={(next) =>
               setSettings((prev) => ({ ...prev, developerMode: next }))
             }
@@ -675,6 +916,7 @@ export default function App() {
             settings={settings}
             authUser={authUser}
             readerTint={readerTint}
+            totalBlocked={totalBlockedCount}
             onUpdate={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
             onOpenAuthModal={() => setAuthModalOpen(true)}
             onSignOut={() => {
@@ -704,6 +946,7 @@ export default function App() {
             zoom={isSecondary ? 100 : activeTab.zoom}
             reloadKey={isSecondary ? 0 : activeTab.reloadKey}
             privacyShield={privacyShield}
+            hiddenByOverlay={nativeDesktop && (anyOverlayOpen || isSecondary)}
             onLoaded={() => {
               if (!isSecondary) {
                 setTabs((prev) =>
@@ -717,11 +960,11 @@ export default function App() {
   };
 
   const navItems: Array<{ route: string; label: string; icon: React.ReactNode }> = [
-    { route: 'fogser://home', label: 'Home', icon: <Home className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
-    { route: 'fogser://downloads', label: 'Downloads', icon: <Download className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
-    { route: 'fogser://bookmarks', label: 'Bookmarks', icon: <Bookmark className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
-    { route: 'fogser://history', label: 'History', icon: <Clock className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
-    { route: 'fogser://extensions', label: 'Extensions', icon: <Puzzle className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
+    { route: 'fogser://home', label: t.nav.home, icon: <Home className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
+    { route: 'fogser://downloads', label: t.nav.downloads, icon: <Download className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
+    { route: 'fogser://bookmarks', label: t.nav.bookmarks, icon: <Bookmark className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
+    { route: 'fogser://history', label: t.nav.history, icon: <Clock className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
+    { route: 'fogser://extensions', label: t.nav.extensions, icon: <Puzzle className="w-4 h-4 shrink-0" strokeWidth={1.75} /> },
   ];
 
   const handleOmniboxSubmit = (e: FormEvent) => {
@@ -732,11 +975,48 @@ export default function App() {
   const handleCloseWindow = () => {
     if (settings.clearDataOnExit) {
       setHistory([]);
+      window.localStorage.removeItem(STORAGE_KEYS.history);
+    }
+    if (nativeDesktop) {
+      nativeClose();
+      return;
     }
     setWindowClosed(true);
   };
 
-  if (windowClosed || windowMinimized) {
+  const handleMinimizeWindow = () => {
+    if (nativeDesktop) {
+      nativeMinimize();
+      return;
+    }
+    setWindowMinimized(true);
+  };
+
+  const handleMaximizeWindow = () => {
+    if (nativeDesktop) {
+      nativeToggleMaximize();
+      return;
+    }
+    setSettings((prev) => ({ ...prev, windowFramed: !prev.windowFramed }));
+  };
+
+  const handleTitlebarMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (!nativeDesktop || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, [role="button"], form')) {
+      return;
+    }
+    nativeDragWindow();
+  };
+
+  const startResize = (direction: ResizeDirection) => (e: React.MouseEvent) => {
+    if (!nativeDesktop || e.button !== 0 || windowMaximized) return;
+    e.preventDefault();
+    e.stopPropagation();
+    nativeDragResize(direction);
+  };
+
+  if (!nativeDesktop && (windowClosed || windowMinimized)) {
     return (
       <div className="desktop-backdrop h-full w-full flex flex-col items-center justify-center p-6 text-center">
         <button
@@ -776,17 +1056,32 @@ export default function App() {
 
   const sidebarIsRight = settings.sidebarPosition === 'right';
 
+  const useOuterFrame = !nativeDesktop && settings.windowFramed;
+
   return (
     <div
       className={`desktop-backdrop h-full w-full flex transition-all duration-150 ${fontScaleClass} ${
-        settings.windowFramed ? 'p-0 sm:p-4 lg:p-6' : 'p-0'
+        useOuterFrame ? 'p-0 sm:p-4 lg:p-6' : 'p-0'
       }`}
     >
+      {/* Frameless native window edge & corner resize handles */}
+      {nativeDesktop && !windowMaximized && (
+        <>
+          <div onMouseDown={startResize('n')} className="fixed top-0 left-2 right-2 h-[4px] z-[999] cursor-n-resize" />
+          <div onMouseDown={startResize('s')} className="fixed bottom-0 left-2 right-2 h-[4px] z-[999] cursor-s-resize" />
+          <div onMouseDown={startResize('w')} className="fixed top-2 bottom-2 left-0 w-[4px] z-[999] cursor-w-resize" />
+          <div onMouseDown={startResize('e')} className="fixed top-2 bottom-2 right-0 w-[4px] z-[999] cursor-e-resize" />
+          <div onMouseDown={startResize('nw')} className="fixed top-0 left-0 w-[8px] h-[8px] z-[1000] cursor-nw-resize" />
+          <div onMouseDown={startResize('ne')} className="fixed top-0 right-0 w-[8px] h-[8px] z-[1000] cursor-ne-resize" />
+          <div onMouseDown={startResize('sw')} className="fixed bottom-0 left-0 w-[8px] h-[8px] z-[1000] cursor-sw-resize" />
+          <div onMouseDown={startResize('se')} className="fixed bottom-0 right-0 w-[8px] h-[8px] z-[1000] cursor-se-resize" />
+        </>
+      )}
       <div
         className={`relative flex-1 flex min-w-0 min-h-0 bg-[var(--bg-window)] overflow-hidden ${
           sidebarIsRight ? 'flex-row-reverse' : 'flex-row'
         } ${
-          settings.windowFramed
+          useOuterFrame
             ? 'sm:rounded-[12px] sm:border sm:border-[var(--border-hairline)] sm:shadow-[var(--window-shadow)]'
             : ''
         }`}
@@ -812,7 +1107,15 @@ export default function App() {
               : '-translate-x-full'
           }`}
         >
-          <div className={`${barHeightClass} px-4 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0`}>
+          <div
+            onMouseDown={handleTitlebarMouseDown}
+            onDoubleClick={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('button, input, select, textarea, a')) return;
+              handleMaximizeWindow();
+            }}
+            className={`${barHeightClass} px-4 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0 select-none`}
+          >
             <button
               type="button"
               onClick={() => navigateActive('fogser://newtab')}
@@ -912,7 +1215,7 @@ export default function App() {
                 className={`w-full ${itemHeightClass} px-2.5 rounded-[7px] flex items-center gap-2.5 text-[13px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer whitespace-nowrap`}
               >
                 <Plus className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                <span>New Tab</span>
+                <span>{t.nav.newTab}</span>
               </button>
             </nav>
           </div>
@@ -928,7 +1231,7 @@ export default function App() {
               }`}
             >
               <Settings className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-              <span>Settings</span>
+              <span>{t.nav.settings}</span>
             </button>
             <button
               type="button"
@@ -940,7 +1243,7 @@ export default function App() {
               }`}
             >
               <HelpCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-              <span>Help</span>
+              <span>{t.nav.help}</span>
             </button>
           </div>
         </aside>
@@ -948,7 +1251,15 @@ export default function App() {
         {/* Main Browser Column */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           {/* Top Address Bar & Window Toolbar */}
-          <header className={`${barHeightClass} px-2.5 sm:px-3.5 bg-[var(--bg-toolbar)] border-b border-[var(--border-hairline)] flex items-center gap-2 shrink-0`}>
+          <header
+            onMouseDown={handleTitlebarMouseDown}
+            onDoubleClick={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('button, input, select, textarea, a, form')) return;
+              handleMaximizeWindow();
+            }}
+            className={`${barHeightClass} px-2.5 sm:px-3.5 bg-[var(--bg-toolbar)] border-b border-[var(--border-hairline)] flex items-center gap-2 shrink-0 select-none`}
+          >
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
@@ -1003,19 +1314,30 @@ export default function App() {
                 addressFocused ? 'border-[var(--accent)]' : 'border-[var(--border-hairline)]'
               }`}
             >
-              <Lock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
+              {isBlankSearchHomeUrl(activeTab.url, searchWebUrl) ? (
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
+              )}
               <input
                 ref={addressInputRef}
                 type="text"
                 value={addressDraft}
+                placeholder={
+                  isBlankSearchHomeUrl(activeTab.url, searchWebUrl)
+                    ? t.toolbar.searchPlaceholder
+                    : undefined
+                }
                 onFocus={() => {
                   setAddressFocused(true);
-                  setAddressDraft(activeTab.url);
+                  setAddressDraft(
+                    isBlankSearchHomeUrl(activeTab.url, searchWebUrl) ? '' : activeTab.url
+                  );
                 }}
                 onBlur={() => {
                   setAddressFocused(false);
                   setAddressDraft(
-                    settings.showFullUrl ? activeTab.url : getDomainLabel(activeTab.url)
+                    formatOmniboxDisplay(activeTab.url, settings.showFullUrl, searchWebUrl)
                   );
                 }}
                 onChange={(e) => setAddressDraft(e.target.value)}
@@ -1035,7 +1357,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleToggleBookmark}
-                aria-label={isCurrentBookmarked ? 'Remove bookmark' : 'Add bookmark'}
+                aria-label={isCurrentBookmarked ? t.toolbar.removeBookmark : t.toolbar.bookmarkPage}
                 className="w-6 h-6 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer"
               >
                 <Star
@@ -1052,6 +1374,127 @@ export default function App() {
               </button>
             </form>
 
+            {/* Fogser Shield Icon + Blocked Count Badge & Quick Popover */}
+            <div className="relative shrink-0" ref={shieldRef}>
+              <button
+                type="button"
+                onClick={() => setShieldMenuOpen((v) => !v)}
+                aria-label={t.shield.title}
+                title={`${t.shield.title} (${settings.shieldEnabled ? t.shield.statusActive : t.shield.statusPaused})`}
+                className={`relative h-[30px] px-2 rounded-[7px] border flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  settings.shieldEnabled
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500 hover:bg-emerald-500/15'
+                    : 'bg-transparent border-[var(--border-hairline)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {settings.shieldEnabled ? (
+                  <Shield className="w-[15px] h-[15px]" strokeWidth={1.85} />
+                ) : (
+                  <ShieldOff className="w-[15px] h-[15px]" strokeWidth={1.85} />
+                )}
+                {settings.shieldEnabled && activeTabBlockedCount > 0 && (
+                  <span className="text-[11px] font-semibold tabular-nums leading-none">
+                    {activeTabBlockedCount > 99 ? '99+' : activeTabBlockedCount}
+                  </span>
+                )}
+              </button>
+
+              {shieldMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-[268px] rounded-[12px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] p-3.5 shadow-2xl z-50 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                        {settings.shieldEnabled ? (
+                          <Shield className="w-4 h-4 text-emerald-500 shrink-0" />
+                        ) : (
+                          <ShieldOff className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                        )}
+                        <span className="truncate">{t.shield.title}</span>
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                        {settings.shieldEnabled ? t.shield.subtitleOn : t.shield.subtitleOff}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.shieldEnabled}
+                      aria-label={t.shield.masterLabel}
+                      onClick={() => {
+                        const next = !settings.shieldEnabled;
+                        setSettings((prev) => ({ ...prev, shieldEnabled: next }));
+                        showToast(next ? t.toast.shieldOn : t.toast.shieldOff);
+                      }}
+                      className={`relative w-10 h-[22px] rounded-full shrink-0 transition-colors cursor-pointer ${
+                        settings.shieldEnabled ? 'bg-emerald-500' : 'bg-[var(--toggle-off)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-[3px] left-[3px] w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
+                          settings.shieldEnabled ? 'translate-x-[18px]' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] px-3 py-2 flex items-center justify-between">
+                    <span className="text-[12px] text-[var(--text-secondary)]">
+                      {t.shield.blockedOnTab}
+                    </span>
+                    <span className="text-[14px] font-semibold text-[var(--text-primary)] tabular-nums">
+                      {activeTabBlockedCount}
+                    </span>
+                  </div>
+
+                  <div className={`space-y-1.5 ${settings.shieldEnabled ? '' : 'opacity-50'}`}>
+                    {(
+                      [
+                        ['shieldBlockAds', t.shield.adsLabel],
+                        ['shieldBlockYoutubeAds', t.shield.youtubeLabel],
+                        ['shieldBlockCookies', t.shield.cookiesLabel],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between py-1 px-1 text-[12px] text-[var(--text-secondary)]"
+                      >
+                        <span>{label}</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={settings[key]}
+                          aria-label={label}
+                          onClick={() =>
+                            setSettings((prev) => ({ ...prev, [key]: !prev[key] }))
+                          }
+                          className={`relative w-8 h-[18px] rounded-full shrink-0 transition-colors cursor-pointer ${
+                            settings[key] ? 'bg-[var(--toggle-on)]' : 'bg-[var(--toggle-off)]'
+                          }`}
+                        >
+                          <span
+                            className={`absolute top-[2px] left-[2px] w-3.5 h-3.5 rounded-full bg-white transition-transform ${
+                              settings[key] ? 'translate-x-[14px]' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShieldMenuOpen(false);
+                      navigateActive('fogser://settings');
+                    }}
+                    className="w-full h-8 rounded-[7px] bg-[var(--bg-control)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  >
+                    {t.shield.openSettings}
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="hidden lg:flex items-center gap-1.5 shrink-0">
               <div className="relative" ref={shareRef}>
                 <button
@@ -1060,7 +1503,7 @@ export default function App() {
                   className="h-[30px] px-2.5 rounded-[7px] bg-transparent hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-secondary)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Share className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>Share</span>
+                  <span>{t.toolbar.share}</span>
                 </button>
                 {shareMenuOpen && (
                   <div className="absolute right-0 mt-1.5 w-56 rounded-[10px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] p-1.5 shadow-2xl z-50">
@@ -1070,7 +1513,7 @@ export default function App() {
                       className="w-full px-3 py-2 rounded-md text-left text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] flex items-center gap-2.5 cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      <span>Copy current URL</span>
+                      <span>{t.toolbar.copyUrl}</span>
                     </button>
                     <button
                       type="button"
@@ -1081,7 +1524,7 @@ export default function App() {
                       className="w-full px-3 py-2 rounded-md text-left text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] flex items-center gap-2.5 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      <span>Open in new tab</span>
+                      <span>{t.toolbar.openInNewTab}</span>
                     </button>
                     <button
                       type="button"
@@ -1092,7 +1535,7 @@ export default function App() {
                       className="w-full px-3 py-2 rounded-md text-left text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] flex items-center gap-2.5 cursor-pointer"
                     >
                       <Star className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      <span>{isCurrentBookmarked ? 'Remove bookmark' : 'Bookmark this page'}</span>
+                      <span>{isCurrentBookmarked ? t.toolbar.removeBookmark : t.toolbar.bookmarkPage}</span>
                     </button>
                   </div>
                 )}
@@ -1108,18 +1551,22 @@ export default function App() {
                 }`}
               >
                 <Columns2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Split View</span>
+                <span>{t.toolbar.splitView}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
+                  if (nativeDesktop) {
+                    nativeNewWindow(activeTab.url);
+                    return;
+                  }
                   setFloatingUrl(activeTab.url);
                   setFloatingWindowOpen(true);
                 }}
                 className="h-[30px] px-2.5 rounded-[7px] bg-transparent hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-secondary)] transition-colors whitespace-nowrap cursor-pointer"
               >
-                New Window
+                {t.toolbar.newWindow}
               </button>
             </div>
 
@@ -1179,7 +1626,7 @@ export default function App() {
                                 ? 'GitHub'
                                 : 'Email'
                             } · ${authUser.email}`
-                          : 'Not signed in'}
+                          : t.toolbar.notSignedIn}
                       </div>
                     </div>
                     {authUser ? (
@@ -1192,7 +1639,7 @@ export default function App() {
                         }}
                         className="w-full px-3 py-2 rounded-md text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        Sign out
+                        {t.toolbar.signOut}
                       </button>
                     ) : (
                       <button
@@ -1203,7 +1650,7 @@ export default function App() {
                         }}
                         className="w-full px-3 py-2 rounded-md text-left text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        Sign in (Google, GitHub, Email)
+                        {t.toolbar.signInProviders}
                       </button>
                     )}
                     <button
@@ -1214,16 +1661,16 @@ export default function App() {
                       }}
                       className="w-full px-3 py-2 rounded-md text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      Profile &amp; Settings
+                      {t.toolbar.profileAndSettings}
                     </button>
                   </div>
                 )}
               </div>
 
-              <div className="hidden md:flex items-center gap-0.5 pl-2 ml-1 border-l border-[var(--border-hairline)]">
+              <div className={`${nativeDesktop ? 'flex' : 'hidden md:flex'} items-center gap-0.5 pl-2 ml-1 border-l border-[var(--border-hairline)]`}>
                 <button
                   type="button"
-                  onClick={() => setWindowMinimized(true)}
+                  onClick={handleMinimizeWindow}
                   aria-label="Minimize window"
                   className="w-7 h-7 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-colors cursor-pointer"
                 >
@@ -1231,10 +1678,8 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    setSettings((prev) => ({ ...prev, windowFramed: !prev.windowFramed }))
-                  }
-                  aria-label="Toggle maximize window"
+                  onClick={handleMaximizeWindow}
+                  aria-label={windowMaximized ? 'Restore window' : 'Maximize window'}
                   className="w-7 h-7 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Square className="w-3 h-3" strokeWidth={1.75} />
@@ -1243,7 +1688,7 @@ export default function App() {
                   type="button"
                   onClick={handleCloseWindow}
                   aria-label="Close window"
-                  className="w-7 h-7 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-md text-[var(--text-muted)] hover:text-white hover:bg-[#e11d48] flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
@@ -1345,6 +1790,12 @@ export default function App() {
             )}
           </main>
         </div>
+
+        {!nativeDesktop && (
+          <div className="fixed bottom-4 right-4 z-40">
+            <PWAInstallButton compact locale={t.localeCode} />
+          </div>
+        )}
 
         {toast && (
           <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-[var(--bg-control)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] shadow-xl pointer-events-none">

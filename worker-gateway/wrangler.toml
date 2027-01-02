@@ -3,13 +3,14 @@ main = "src/index.js"
 compatibility_date = "2025-02-01"
 
 [vars]
-ALLOWED_ORIGIN = "*"
+# Strictly locked to the official Fogser web search origin ONLY (no wildcard "*").
+ALLOWED_ORIGIN = "https://fogser.aurvezly.biz.id"
 DEFAULT_LIMIT = "20"
 MAX_LIMIT = "50"
 CACHE_TTL_SECONDS = "600"
-# Non-secret URL pointing to your Account 2 fallback worker
+# Non-secret URL pointing to your Cloudflare Account 2 fallback worker
 FALLBACK_WORKER_URL = "https://fogser-fallback.YOUR_SUBDOMAIN.workers.dev"
-# AI models for Fogser V1.0 RAG Assistant
+# AI models for Fogser v1.0.0 AI Overview
 GROQ_MODEL = "llama-3.3-70b-versatile"
 CF_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
@@ -24,8 +25,8 @@ database_id = "00000000-0000-0000-0000-000000000000"
 [ai]
 binding = "AI"
 
-# Configure secrets via Wrangler CLI (NEVER commit real keys here):
-#   wrangler secret put TURSO_DATABASE_URL   (or TURSO_PAGES_URL)
-#   wrangler secret put TURSO_AUTH_TOKEN     (or TURSO_PAGES_TOKEN)
-#   wrangler secret put GROQ_API_KEY
-#   wrangler secret put INGEST_TOKEN
+# Configure secrets via Wrangler CLI or GitHub Secrets (NEVER commit real keys here):
+#   TURSO_PAGES_URL   (or TURSO_DATABASE_URL)
+#   TURSO_PAGES_TOKEN (or TURSO_AUTH_TOKEN)
+#   GROQ_API_KEY      (optional; falls back to Cloudflare Workers AI)
+#   INGEST_TOKEN      (for crawler /ingest authentication)

@@ -49,6 +49,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install frontend dependencies & build dist/
+        working-directory: .
+        shell: bash
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+          npm run build
+
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         working-directory: .
@@ -61,14 +84,7 @@ jobs:
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libxdo-dev \
-            libxkbcommon-dev \
-            libwayland-dev \
-            libasound2-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev
+            librsvg2-dev
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -78,30 +94,52 @@ jobs:
         with:
           workspaces: "rust -> target"
 
-      - name: Build release binary
+      - name: Build release binary (pure tao + wry)
         run: cargo build --release
 
-      - name: Package binary (Windows)
+      - name: Install NSIS for Windows Setup installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install nsis -y --no-progress
+
+      - name: Package binary & Windows Setup installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/release/${{ matrix.binary }}" "dist/${{ matrix.binary }}"
-          Compress-Archive -Path "dist/${{ matrix.binary }}" -DestinationPath "dist/${{ matrix.artifact }}.zip" -Force
+          Compress-Archive -Path "dist/${{ matrix.binary }}" -DestinationPath "dist/${{ matrix.artifact }}-portable.zip" -Force
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "installer\fogser-setup.nsi"
 
-      - name: Package binary (Linux / macOS)
-        if: runner.os != 'Windows'
+      - name: Package .app bundle with icon.icns (macOS)
+        if: runner.os == 'macOS'
         run: |
-          mkdir -p dist
-          cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.binary }}"
-          chmod +x "dist/${{ matrix.binary }}"
-          tar -C dist -czf "dist/${{ matrix.artifact }}.tar.gz" "${{ matrix.binary }}"
+          mkdir -p "dist/Fogser Browser.app/Contents/MacOS" "dist/Fogser Browser.app/Contents/Resources"
+          cp "target/release/${{ matrix.binary }}" "dist/Fogser Browser.app/Contents/MacOS/${{ matrix.binary }}"
+          chmod +x "dist/Fogser Browser.app/Contents/MacOS/${{ matrix.binary }}"
+          cp "installer/Info.plist" "dist/Fogser Browser.app/Contents/Info.plist"
+          cp "assets/icon.icns" "dist/Fogser Browser.app/Contents/Resources/icon.icns"
+          tar -C dist -czf "dist/${{ matrix.artifact }}.tar.gz" "Fogser Browser.app"
+
+      - name: Package binary with .desktop & hicolor icons (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist/pkg/bin dist/pkg/share/applications
+          mkdir -p dist/pkg/share/icons/hicolor/128x128/apps dist/pkg/share/icons/hicolor/256x256/apps dist/pkg/share/icons/hicolor/512x512/apps
+          cp "target/release/${{ matrix.binary }}" "dist/pkg/bin/${{ matrix.binary }}"
+          chmod +x "dist/pkg/bin/${{ matrix.binary }}"
+          cp "installer/fogser-browser.desktop" "dist/pkg/share/applications/fogser-browser.desktop"
+          cp "assets/icons/icon_128.png" "dist/pkg/share/icons/hicolor/128x128/apps/fogser-browser.png"
+          cp "assets/icons/icon_256.png" "dist/pkg/share/icons/hicolor/256x256/apps/fogser-browser.png"
+          cp "assets/icons/icon_512.png" "dist/pkg/share/icons/hicolor/512x512/apps/fogser-browser.png"
+          tar -C dist/pkg -czf "dist/${{ matrix.artifact }}.tar.gz" bin share
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: |
+            rust/dist/*-Setup-*.exe
             rust/dist/*.zip
             rust/dist/*.tar.gz
           if-no-files-found: error

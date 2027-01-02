@@ -116,6 +116,10 @@ export interface BrowserSettings {
   httpsOnlyMode: boolean;
   doNotTrack: boolean;
   clearDataOnExit: boolean;
+  shieldEnabled: boolean;
+  shieldBlockAds: boolean;
+  shieldBlockYoutubeAds: boolean;
+  shieldBlockCookies: boolean;
   downloadLocation: string;
   askWhereToSave: boolean;
   showDownloadsWhenFinished: boolean;

@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import type { ShortcutItem } from '../types/browser';
 import { getDomainLabel, getInitialFromLabel } from '../utils/url';
+import { getTranslations } from '../utils/i18n';
 
 interface NewTabViewProps {
   userName: string;
@@ -9,6 +10,7 @@ interface NewTabViewProps {
   showKeyboardHint: boolean;
   focusMode: boolean;
   readerTint: boolean;
+  language?: string;
   onSearch: (queryOrUrl: string) => void;
   onOpenShortcut: (url: string) => void;
   onAddShortcutClick: () => void;
@@ -35,6 +37,7 @@ export function NewTabView({
   showKeyboardHint,
   focusMode,
   readerTint,
+  language = 'English (US)',
   onSearch,
   onOpenShortcut,
   onAddShortcutClick,
@@ -42,6 +45,7 @@ export function NewTabView({
 }: NewTabViewProps) {
   const [clockText, setClockText] = useState(() => formatClock(new Date()));
   const [searchDraft, setSearchDraft] = useState('');
+  const t = getTranslations(language);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -66,7 +70,7 @@ export function NewTabView({
       <div className="flex flex-col items-center justify-center gap-8 w-full max-w-4xl -mt-4">
         <div className="text-center">
           <h1 className="text-[28px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[var(--text-primary)] text-balance leading-tight">
-            Welcome back, {userName.trim() || 'Alex'}
+            {t.newTab.welcomeBack}, {userName.trim() || 'Alex'}
           </h1>
           <p className="mt-2 text-[13px] font-medium text-[var(--text-muted)] tabular-nums tracking-[0.01em]">
             {clockText}
@@ -82,8 +86,8 @@ export function NewTabView({
             type="text"
             value={searchDraft}
             onChange={(e) => setSearchDraft(e.target.value)}
-            placeholder="Search with Fogser or enter URL..."
-            aria-label="Search with Fogser"
+            placeholder={t.newTab.searchPlaceholder}
+            aria-label={t.newTab.searchPlaceholder}
             autoComplete="off"
             className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
@@ -91,7 +95,7 @@ export function NewTabView({
             type="submit"
             className="h-7 px-3 rounded-[6px] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-fg)] text-[12px] font-semibold transition-colors cursor-pointer shrink-0"
           >
-            Search
+            {t.newTab.searchButton}
           </button>
         </form>
 
@@ -137,7 +141,7 @@ export function NewTabView({
             >
               <Plus className="w-7 h-7 text-[var(--text-secondary)]" strokeWidth={1.5} />
               <span className="text-[13px] font-medium text-[var(--text-secondary)] whitespace-nowrap">
-                Add Shortcut
+                {t.newTab.addShortcut}
               </span>
             </button>
           </div>

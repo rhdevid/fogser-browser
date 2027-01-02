@@ -1,0 +1,73 @@
+name: Deploy Fogser Worker Gateway (Account 1)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "worker-gateway/**"
+      - ".github/workflows/deploy-worker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker-gateway
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy fogser-api Worker (Account 1)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check required Cloudflare Account 1 secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secrets."
+            exit 1
+          fi
+
+      - name: Deploy fogser-api Worker via Wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker-gateway
+          command: deploy
+
+      - name: Sync Worker secrets from GitHub Secrets (when set)
+        working-directory: worker-gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TURSO_PAGES_URL: ${{ secrets.TURSO_PAGES_URL || secrets.TURSO_DATABASE_URL }}
+          TURSO_PAGES_TOKEN: ${{ secrets.TURSO_PAGES_TOKEN || secrets.TURSO_AUTH_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+        run: |
+          put_secret() {
+            local name="$1"
+            local val="$2"
+            if [ -n "$val" ]; then
+              printf '%s' "$val" | npx --yes wrangler secret put "$name" >/dev/null
+              echo "Synced secret: $name"
+            fi
+          }
+          put_secret "TURSO_PAGES_URL" "$TURSO_PAGES_URL"
+          put_secret "TURSO_PAGES_TOKEN" "$TURSO_PAGES_TOKEN"
+          put_secret "GROQ_API_KEY" "$GROQ_API_KEY"
+          put_secret "INGEST_TOKEN" "$INGEST_TOKEN"

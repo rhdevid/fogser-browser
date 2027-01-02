@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2025-02-01"
 
 [vars]
-ALLOWED_ORIGIN = "*"
+ALLOWED_ORIGIN = "https://fogser.aurvezly.biz.id"
 DEFAULT_LIMIT = "20"
 MAX_LIMIT = "50"
 
@@ -14,5 +14,5 @@ binding = "DB_PAGES_FALLBACK"
 database_name = "fogser-pages-fallback"
 database_id = "00000000-0000-0000-0000-000000000000"
 
-# Configure secret via CLI (NEVER commit real tokens here):
-#   wrangler secret put INGEST_TOKEN
+# Configure secret via Wrangler CLI or GitHub Secrets (NEVER commit real tokens here):
+#   INGEST_TOKEN  (required for POST /ingest from crawler)

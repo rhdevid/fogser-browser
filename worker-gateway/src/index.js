@@ -1,107 +1,91 @@
-// =============================================================================
-// Fogser Worker Gateway (Cloudflare Account 1)
-//
-// Endpoints:
-//   GET  /health         — Service health check
-//   GET  /search?q=...   — Hybrid-ranked parallel search (Turso + D1 Fallback + 10m Cache)
-//   GET  /images?q=...   — Image search backed by D1 Account 1 images_fts (10m Cache)
-//   GET  /ai?q=...       — Fogser V1.0 RAG Assistant (Groq Llama 3.3 -> CF Workers AI fallback)
-//   POST /ingest-images  — Protected batch image upsert (Bearer INGEST_TOKEN)
-//   POST /ingest/images  — Route alias for /ingest-images
-// =============================================================================
-
+const DEFAULT_ALLOWED_ORIGIN = "https://fogser.aurvezly.biz.id";
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 50;
+const DEFAULT_CACHE_TTL = 600;
 const MAX_QUERY_LEN = 200;
-const MAX_IMAGE_BATCH = 200;
-const UPSTREAM_TIMEOUT_MS = 4500;
-const AI_TIMEOUT_MS = 9000;
-const DEFAULT_CACHE_TTL = 600; // 10 minutes
+const FETCH_TIMEOUT_MS = 6000;
+const AI_TIMEOUT_MS = 10000;
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
 const DEFAULT_CF_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const FOGSER_AI_SYSTEM_PROMPT =
-  "You are Fogser V1.0, the official AI assistant of the Fogser search engine created by RHDev. " +
-  "Answer accurately, clearly, and concisely using only the provided search context. " +
-  "Reply in the same language as the user's question. " +
-  "Cite sources inline using bracketed numbers like [1] when referencing results, " +
-  "and state honestly if the context does not contain enough information.";
+  "You are Fogser AI Overview. Produce a concise, neutral, read-only summary answering the user's search query strictly from the provided search result snippets. Use short paragraphs or crisp bullet points prefixed with '- '. Do not invent facts, do not ask follow-up questions, and respond in the same language as the query.";
 
-function corsHeaders(env) {
+function getAllowedOrigin(env) {
+  return String(env.ALLOWED_ORIGIN || DEFAULT_ALLOWED_ORIGIN)
+    .trim()
+    .replace(/\/+$/, "");
+}
+
+function getCorsHeaders(env) {
   return {
-    "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN || "*",
+    "Access-Control-Allow-Origin": getAllowedOrigin(env),
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
   };
 }
 
-function jsonResponse(body, status, env, extraHeaders = {}) {
-  return new Response(JSON.stringify(body), {
+function isAllowedBrowserOrigin(request, env) {
+  const allowed = getAllowedOrigin(env);
+  const origin = request.headers.get("Origin");
+  if (origin) {
+    return origin.trim().replace(/\/+$/, "") === allowed;
+  }
+
+  const referer = request.headers.get("Referer");
+  if (referer) {
+    try {
+      return new URL(referer).origin === allowed;
+    } catch {
+      return false;
+    }
+  }
+
+  // Strictly block requests that do not come from https://fogser.aurvezly.biz.id
+  return false;
+}
+
+function jsonResponse(payload, status, env, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      ...corsHeaders(env),
+      ...getCorsHeaders(env),
       ...extraHeaders,
     },
   });
 }
 
-function sanitizeHttpUrl(raw) {
-  if (typeof raw !== "string") return "";
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) return "";
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return "";
+function forbiddenOriginResponse() {
+  return new Response(
+    JSON.stringify({ error: "Forbidden: origin is not allowed." }),
+    {
+      status: 403,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Vary: "Origin",
+      },
     }
-    return parsed.toString();
-  } catch {
-    return "";
-  }
+  );
 }
 
-function extractDomain(rawUrl, fallbackDomain = "") {
-  if (typeof fallbackDomain === "string" && fallbackDomain.trim()) {
-    return fallbackDomain.trim().replace(/^www\./i, "").slice(0, 255);
-  }
-  try {
-    return new URL(rawUrl).hostname.replace(/^www\./i, "").slice(0, 255);
-  } catch {
-    return "";
-  }
-}
-
-function clampInt(raw, fallback, min, max) {
-  const n = Number.parseInt(String(raw ?? ""), 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, n));
+function clampInt(value, fallback, min, max) {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
 }
 
 function getCacheTtl(env) {
   return clampInt(env.CACHE_TTL_SECONDS, DEFAULT_CACHE_TTL, 30, 3600);
 }
 
-function tokenizeQuery(rawQuery) {
-  return rawQuery
-    .toLowerCase()
-    .replace(/["'^*()[\]{}:~+\-]/g, " ")
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 1)
-    .slice(0, 10);
-}
-
-function buildFtsQuery(rawQuery) {
-  const tokens = tokenizeQuery(rawQuery);
-  if (tokens.length === 0) return "";
-  return tokens.map((t) => `"${t}"*`).join(" AND ");
-}
-
 function timingSafeEqual(a, b) {
   const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  if (ab.length !== bb.length) return false;
+  const ab = enc.encode(String(a || ""));
+  const bb = enc.encode(String(b || ""));
+  if (ab.length !== bb.length || ab.length === 0) return false;
   let diff = 0;
   for (let i = 0; i < ab.length; i += 1) {
     diff |= ab[i] ^ bb[i];
@@ -109,298 +93,210 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-function isAuthorized(request, env) {
+function isIngestAuthorized(request, env) {
   const expected = env.INGEST_TOKEN;
   if (!expected) return false;
   const auth = request.headers.get("Authorization") || "";
   if (!auth.startsWith("Bearer ")) return false;
-  const provided = auth.slice(7).trim();
-  if (!provided) return false;
-  return timingSafeEqual(provided, expected);
+  const token = auth.slice("Bearer ".length).trim();
+  return timingSafeEqual(token, expected);
 }
 
-function normalizeUrlKey(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    u.hash = "";
-    const host = u.hostname.replace(/^www\./i, "").toLowerCase();
-    const p = u.pathname.replace(/\/+$/, "") || "/";
-    return `${host}${p}${u.search}`;
-  } catch {
-    return String(rawUrl || "").toLowerCase();
-  }
-}
-
-async function fetchWithTimeout(url, options = {}, timeoutMs = UPSTREAM_TIMEOUT_MS) {
+async function fetchWithTimeout(url, options, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } finally {
-    clearTimeout(timer);
+    clearTimeout(id);
   }
 }
 
-function tursoHttpBase(rawUrl) {
-  return String(rawUrl || "")
-    .trim()
-    .replace(/^libsql:\/\//i, "https://")
-    .replace(/\/+$/, "");
+function buildFtsQuery(raw) {
+  const tokens = String(raw || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .slice(0, 8);
+  if (tokens.length === 0) return "";
+  return tokens.map((t) => `"${t}"*`).join(" AND ");
 }
 
-function cellToValue(cell) {
-  if (!cell || cell.type === "null") return null;
-  if (cell.type === "integer" || cell.type === "float") return Number(cell.value);
-  return cell.value ?? "";
-}
-
-/**
- * Computes the hybrid ranking score combining domain authority and BM25 relevance:
- *   score = (priority_score * 0.7) + (abs(bm25_score) * 100) + exactTitleBonus
- */
-function computeHybridScore(item, rawQuery, tokens) {
-  const priorityScore = Number(item.priority_score ?? item.priority ?? 100);
-  const bm25Abs = Math.abs(Number(item.bm25_score ?? 0));
-  const titleLower = String(item.title || "").toLowerCase();
-  const queryLower = rawQuery.trim().toLowerCase();
-
-  let titleBonus = 0;
-  if (queryLower && titleLower.includes(queryLower)) {
-    titleBonus += 1500;
-  } else if (tokens.length > 0 && tokens.every((t) => titleLower.includes(t))) {
-    titleBonus += 500;
+function normalizeDomain(urlStr) {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return "";
   }
-
-  return Number((priorityScore * 0.7 + bm25Abs * 100 + titleBonus).toFixed(2));
 }
 
-async function queryTursoPages(env, ftsQuery, rawQuery, limit, offset) {
-  const dbUrl = env.TURSO_PAGES_URL || env.TURSO_DATABASE_URL;
+function normalizeTursoHttpUrl(raw) {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  return trimmed.replace(/^libsql:\/\//i, "https://");
+}
+
+function parseTursoRows(data) {
+  const result = data?.results?.[0]?.response?.result;
+  if (!result || !Array.isArray(result.cols) || !Array.isArray(result.rows)) {
+    return [];
+  }
+  const cols = result.cols.map((c) => c.name);
+  return result.rows.map((row) => {
+    const obj = {};
+    for (let i = 0; i < cols.length; i += 1) {
+      const cell = row[i];
+      obj[cols[i]] = cell && typeof cell === "object" ? cell.value : cell;
+    }
+    return obj;
+  });
+}
+
+async function queryTursoPages(env, rawQuery, limit, offset) {
+  const dbUrl = normalizeTursoHttpUrl(env.TURSO_PAGES_URL || env.TURSO_DATABASE_URL);
   const dbToken = env.TURSO_PAGES_TOKEN || env.TURSO_AUTH_TOKEN;
-  if (!dbUrl || !dbToken) {
-    return { ok: false, results: [], error: "Turso secrets not configured" };
-  }
+  if (!dbUrl || !dbToken) return null;
 
-  const endpoint = `${tursoHttpBase(dbUrl)}/v2/pipeline`;
-  const likePattern = `%${rawQuery.trim().toLowerCase()}%`;
+  const fts = buildFtsQuery(rawQuery);
+  const likeTerm = `%${rawQuery.toLowerCase()}%`;
 
-  const sql = ftsQuery
+  const sql = fts
     ? `
-      SELECT p.url, p.domain, p.title, p.description, p.keywords, p.h1,
-             p.boosted, p.priority_score, bm25(pages_fts) AS bm25_score
+      SELECT p.url, p.domain, p.title, p.description, COALESCE(p.boosted, 0) AS boosted,
+             COALESCE(p.authority, 0) AS authority
       FROM pages_fts f
       JOIN pages p ON p.id = f.rowid
-      WHERE pages_fts MATCH ?
-      ORDER BY p.boosted DESC, p.priority_score DESC, bm25(pages_fts) ASC
-      LIMIT ? OFFSET ?
+      WHERE pages_fts MATCH ?1
+      ORDER BY p.boosted DESC, bm25(pages_fts) ASC, p.authority DESC
+      LIMIT ?2 OFFSET ?3
     `
     : `
-      SELECT url, domain, title, description, keywords, h1,
-             boosted, priority_score, 0.0 AS bm25_score
+      SELECT url, domain, title, description, COALESCE(boosted, 0) AS boosted,
+             COALESCE(authority, 0) AS authority
       FROM pages
-      WHERE lower(title) LIKE ? OR lower(description) LIKE ? OR lower(domain) LIKE ?
-      ORDER BY boosted DESC, priority_score DESC, updated_at DESC
-      LIMIT ? OFFSET ?
+      WHERE LOWER(title) LIKE ?1 OR LOWER(description) LIKE ?1 OR LOWER(url) LIKE ?1
+      ORDER BY boosted DESC, authority DESC
+      LIMIT ?2 OFFSET ?3
     `;
 
-  const args = ftsQuery
+  const args = fts
     ? [
-        { type: "text", value: ftsQuery },
+        { type: "text", value: fts },
         { type: "integer", value: String(limit) },
         { type: "integer", value: String(offset) },
       ]
     : [
-        { type: "text", value: likePattern },
-        { type: "text", value: likePattern },
-        { type: "text", value: likePattern },
+        { type: "text", value: likeTerm },
         { type: "integer", value: String(limit) },
         { type: "integer", value: String(offset) },
       ];
 
-  const payload = {
-    requests: [
-      { type: "execute", stmt: { sql, args } },
-      { type: "close" },
-    ],
-  };
-
   try {
-    const res = await fetchWithTimeout(endpoint, {
+    const res = await fetchWithTimeout(`${dbUrl}/v2/pipeline`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${dbToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        requests: [
+          { type: "execute", stmt: { sql, args } },
+          { type: "close" },
+        ],
+      }),
     });
 
-    if (!res.ok) {
-      return { ok: false, results: [], error: `Turso HTTP ${res.status}` };
-    }
-
+    if (!res.ok) return null;
     const data = await res.json();
-    const firstResult = data?.results?.[0];
-    if (!firstResult || firstResult.type === "error") {
-      return {
-        ok: false,
-        results: [],
-        error: firstResult?.error?.message || "Turso query error",
-      };
-    }
-
-    const rows = firstResult.response?.result?.rows || [];
-    const cols = (firstResult.response?.result?.cols || []).map((c) => c.name);
-    const items = rows
-      .map((row) => {
-        const obj = {};
-        for (let i = 0; i < cols.length; i += 1) {
-          obj[cols[i]] = cellToValue(row[i]);
-        }
-        return {
-          url: String(obj.url || ""),
-          domain: extractDomain(String(obj.url || ""), String(obj.domain || "")),
-          title: String(obj.title || obj.url || ""),
-          description: String(obj.description || ""),
-          keywords: String(obj.keywords || ""),
-          h1: String(obj.h1 || ""),
-          boosted: Boolean(Number(obj.boosted) === 1 || obj.boosted === true),
-          priority_score: Number(obj.priority_score ?? obj.priority ?? 100),
-          bm25_score: Number(obj.bm25_score ?? 0),
-        };
-      })
-      .filter((item) => sanitizeHttpUrl(item.url));
-
-    return { ok: true, results: items };
-  } catch (err) {
-    return {
-      ok: false,
-      results: [],
-      error: err instanceof Error ? err.message : "Turso request failed",
-    };
+    const rows = parseTursoRows(data);
+    return rows.map((row) => ({
+      url: String(row.url || ""),
+      domain: String(row.domain || normalizeDomain(row.url || "")),
+      title: String(row.title || row.url || "Untitled"),
+      description: String(row.description || ""),
+      boosted: Number(row.boosted || 0) > 0,
+      rank_score: Number(row.authority || 0),
+    }));
+  } catch {
+    return null;
   }
 }
 
-async function queryFallbackPages(env, rawQuery, limit, offset) {
+async function queryFallbackWorker(env, rawQuery, limit, offset) {
   const baseUrl = String(env.FALLBACK_WORKER_URL || "").trim().replace(/\/+$/, "");
-  if (!baseUrl || baseUrl.includes("YOUR_SUBDOMAIN")) {
-    return { ok: false, results: [] };
-  }
+  if (!baseUrl || baseUrl.includes("YOUR_SUBDOMAIN")) return [];
 
-  const target = `${baseUrl}/search?q=${encodeURIComponent(rawQuery)}&limit=${limit}&offset=${offset}`;
   try {
+    const target = `${baseUrl}/search?q=${encodeURIComponent(rawQuery)}&limit=${limit}&offset=${offset}`;
     const res = await fetchWithTimeout(target, {
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) return { ok: false, results: [] };
+    if (!res.ok) return [];
     const data = await res.json();
-    const list = Array.isArray(data?.results) ? data.results : [];
-    const mapped = list
-      .filter((item) => sanitizeHttpUrl(item?.url))
-      .map((item) => ({
-        url: String(item.url),
-        domain: extractDomain(String(item.url), String(item.domain || "")),
-        title: String(item.title || item.url),
-        description: String(item.description || ""),
-        keywords: String(item.keywords || ""),
-        h1: String(item.h1 || ""),
-        boosted: Boolean(item.boosted),
-        priority_score: Number(item.priority_score ?? item.priority ?? 100),
-        bm25_score: Number(item.bm25_score ?? 0),
-      }));
-    return { ok: true, results: mapped };
-  } catch {
-    return { ok: false, results: [] };
-  }
-}
-
-async function queryD1Images(env, ftsQuery, rawQuery, limit, offset) {
-  if (!env.DB_IMAGES) return [];
-  try {
-    let stmt;
-    if (ftsQuery) {
-      stmt = env.DB_IMAGES.prepare(
-        `
-        SELECT i.image_url, i.page_url, i.domain, i.alt_text, i.title, i.width, i.height
-        FROM images_fts f
-        JOIN images i ON i.id = f.rowid
-        WHERE images_fts MATCH ?
-        ORDER BY bm25(images_fts) ASC, i.updated_at DESC
-        LIMIT ? OFFSET ?
-      `
-      ).bind(ftsQuery, limit, offset);
-    } else {
-      const like = `%${rawQuery.trim().toLowerCase()}%`;
-      stmt = env.DB_IMAGES.prepare(
-        `
-        SELECT image_url, page_url, domain, alt_text, title, width, height
-        FROM images
-        WHERE lower(alt_text) LIKE ? OR lower(title) LIKE ? OR lower(domain) LIKE ?
-        ORDER BY updated_at DESC
-        LIMIT ? OFFSET ?
-      `
-      ).bind(like, like, like, limit, offset);
-    }
-
-    const { results } = await stmt.all();
-    return (results || [])
-      .filter((row) => sanitizeHttpUrl(row.image_url) && sanitizeHttpUrl(row.page_url))
-      .map((row) => ({
-        image_url: String(row.image_url),
-        page_url: String(row.page_url),
-        domain: extractDomain(String(row.page_url), String(row.domain || "")),
-        alt_text: String(row.alt_text || ""),
-        title: String(row.title || row.alt_text || ""),
-        width: Number(row.width || 0),
-        height: Number(row.height || 0),
-      }));
+    if (!Array.isArray(data?.results)) return [];
+    return data.results.map((r) => ({
+      url: String(r.url || ""),
+      domain: String(r.domain || normalizeDomain(r.url || "")),
+      title: String(r.title || r.url || "Untitled"),
+      description: String(r.description || ""),
+      boosted: Boolean(r.boosted),
+      rank_score: Number(r.rank_score || 0),
+    }));
   } catch {
     return [];
   }
 }
 
-function mergeAndRank(primary, fallback, rawQuery, limit) {
-  const tokens = tokenizeQuery(rawQuery);
-  const seen = new Set();
-  const merged = [];
+async function queryD1Images(env, rawQuery, limit, offset) {
+  if (!env.DB_IMAGES) return [];
+  const fts = buildFtsQuery(rawQuery);
+  const likeTerm = `%${rawQuery.toLowerCase()}%`;
 
-  for (const item of [...primary, ...fallback]) {
-    const key = normalizeUrlKey(item.url);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    merged.push({
-      ...item,
-      rank_score: computeHybridScore(item, rawQuery, tokens),
-    });
+  try {
+    let stmt;
+    if (fts) {
+      stmt = env.DB_IMAGES.prepare(
+        `
+          SELECT i.image_url, i.page_url, i.domain, i.alt_text, i.title, i.width, i.height
+          FROM images_fts f
+          JOIN images i ON i.id = f.rowid
+          WHERE images_fts MATCH ?1
+          LIMIT ?2 OFFSET ?3
+        `
+      ).bind(fts, limit, offset);
+    } else {
+      stmt = env.DB_IMAGES.prepare(
+        `
+          SELECT image_url, page_url, domain, alt_text, title, width, height
+          FROM images
+          WHERE LOWER(alt_text) LIKE ?1 OR LOWER(title) LIKE ?1 OR LOWER(domain) LIKE ?1
+          LIMIT ?2 OFFSET ?3
+        `
+      ).bind(likeTerm, limit, offset);
+    }
+    const { results } = await stmt.all();
+    return Array.isArray(results) ? results : [];
+  } catch {
+    return [];
   }
-
-  merged.sort((a, b) => {
-    if (b.rank_score !== a.rank_score) return b.rank_score - a.rank_score;
-    if (a.boosted !== b.boosted) return a.boosted ? -1 : 1;
-    return 0;
-  });
-
-  return merged.slice(0, limit);
 }
 
 async function runHybridSearch(env, rawQuery, limit, offset) {
-  const ftsQuery = buildFtsQuery(rawQuery);
-  const [tursoRes, fallbackRes, images] = await Promise.all([
-    queryTursoPages(env, ftsQuery, rawQuery, limit, offset),
-    queryFallbackPages(env, rawQuery, limit, offset),
-    queryD1Images(env, ftsQuery, rawQuery, Math.min(limit, 18), 0),
-  ]);
-
-  let source = "none";
-  if (tursoRes.ok && tursoRes.results.length > 0 && fallbackRes.ok && fallbackRes.results.length > 0) {
-    source = "turso+fallback";
-  } else if (tursoRes.ok) {
-    source = "turso";
-  } else if (fallbackRes.ok) {
-    source = "fallback";
+  const tursoResults = await queryTursoPages(env, rawQuery, limit, offset);
+  if (Array.isArray(tursoResults) && tursoResults.length > 0) {
+    return { source: "turso-primary", results: tursoResults };
   }
 
-  const results = mergeAndRank(tursoRes.results, fallbackRes.results, rawQuery, limit);
-  return { source, results, images };
+  const fallbackResults = await queryFallbackWorker(env, rawQuery, limit, offset);
+  if (fallbackResults.length > 0) {
+    return { source: "d1-fallback", results: fallbackResults };
+  }
+
+  return {
+    source: tursoResults !== null ? "turso-primary" : "unavailable",
+    results: [],
+  };
 }
 
 async function withEdgeCache(request, env, ctx, producer) {
@@ -408,52 +304,67 @@ async function withEdgeCache(request, env, ctx, producer) {
   const cacheKey = new Request(request.url, { method: "GET" });
   const ttl = getCacheTtl(env);
 
-  const cached = await cache.match(cacheKey);
-  if (cached) {
-    const headers = new Headers(cached.headers);
-    const cors = corsHeaders(env);
-    for (const [k, v] of Object.entries(cors)) headers.set(k, v);
-    headers.set("X-Fogser-Cache", "HIT");
-    return new Response(cached.body, { status: cached.status, headers });
+  try {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      const body = await cached.text();
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-Cache": "HIT",
+          "Cache-Control": `public, max-age=${ttl}`,
+          ...getCorsHeaders(env),
+        },
+      });
+    }
+  } catch {
+    // Proceed without cache on match failure
   }
 
-  const data = await producer();
-  const response = jsonResponse(data, 200, env, {
-    "Cache-Control": `public, max-age=${ttl}`,
-    "X-Fogser-Cache": "MISS",
+  const payload = await producer();
+  const body = JSON.stringify(payload);
+  const cacheResponse = new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": `public, max-age=${ttl}`,
+    },
   });
 
   if (ctx && typeof ctx.waitUntil === "function") {
-    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+    ctx.waitUntil(cache.put(cacheKey, cacheResponse).catch(() => {}));
   }
-  return response;
+
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Cache": "MISS",
+      "Cache-Control": `public, max-age=${ttl}`,
+      ...getCorsHeaders(env),
+    },
+  });
 }
 
 async function handleSearch(request, env, ctx) {
   const url = new URL(request.url);
   const rawQuery = (url.searchParams.get("q") || "").trim().slice(0, MAX_QUERY_LEN);
   if (!rawQuery) {
-    return jsonResponse(
-      { query: "", source: "none", total: 0, results: [], images: [] },
-      200,
-      env
-    );
+    return jsonResponse({ error: "Missing query parameter 'q'" }, 400, env);
   }
 
-  const defaultLimit = clampInt(env.DEFAULT_LIMIT, 20, 1, 50);
-  const maxLimit = clampInt(env.MAX_LIMIT, 50, 1, 100);
+  const defaultLimit = clampInt(env.DEFAULT_LIMIT, DEFAULT_LIMIT, 1, 50);
+  const maxLimit = clampInt(env.MAX_LIMIT, MAX_LIMIT, 1, 100);
   const limit = clampInt(url.searchParams.get("limit"), defaultLimit, 1, maxLimit);
-  const offset = clampInt(url.searchParams.get("offset"), 0, 0, 500);
+  const offset = clampInt(url.searchParams.get("offset"), 0, 0, 1000);
 
   return withEdgeCache(request, env, ctx, async () => {
-    const { source, results, images } = await runHybridSearch(env, rawQuery, limit, offset);
-    return {
-      query: rawQuery,
-      source,
-      total: results.length,
-      results,
-      images,
-    };
+    const [{ source, results }, images] = await Promise.all([
+      runHybridSearch(env, rawQuery, limit, offset),
+      queryD1Images(env, rawQuery, 8, 0),
+    ]);
+    return { query: rawQuery, total: results.length, source, results, images };
   });
 }
 
@@ -461,15 +372,16 @@ async function handleImages(request, env, ctx) {
   const url = new URL(request.url);
   const rawQuery = (url.searchParams.get("q") || "").trim().slice(0, MAX_QUERY_LEN);
   if (!rawQuery) {
-    return jsonResponse({ query: "", total: 0, images: [] }, 200, env);
+    return jsonResponse({ error: "Missing query parameter 'q'" }, 400, env);
   }
 
-  const limit = clampInt(url.searchParams.get("limit"), 24, 1, 60);
-  const offset = clampInt(url.searchParams.get("offset"), 0, 0, 500);
-  const ftsQuery = buildFtsQuery(rawQuery);
+  const defaultLimit = clampInt(env.DEFAULT_LIMIT, DEFAULT_LIMIT, 1, 50);
+  const maxLimit = clampInt(env.MAX_LIMIT, MAX_LIMIT, 1, 100);
+  const limit = clampInt(url.searchParams.get("limit"), defaultLimit, 1, maxLimit);
+  const offset = clampInt(url.searchParams.get("offset"), 0, 0, 1000);
 
   return withEdgeCache(request, env, ctx, async () => {
-    const images = await queryD1Images(env, ftsQuery, rawQuery, limit, offset);
+    const images = await queryD1Images(env, rawQuery, limit, offset);
     return { query: rawQuery, total: images.length, images };
   });
 }
@@ -561,7 +473,6 @@ async function handleAI(request, env, ctx) {
 
     const userPrompt = `Search query: "${rawQuery}"\n\nTop search results context:\n${contextBlock}\n\nProvide a concise, well-structured summary answering the query.`;
 
-    // Primary: Groq Llama 3.3 70B. Automatic fallback: Cloudflare Workers AI.
     const groqOut = await callGroq(env, userPrompt);
     const finalOut = groqOut || (await callWorkersAI(env, userPrompt));
 
@@ -573,7 +484,6 @@ async function handleAI(request, env, ctx) {
         model: null,
         answer: "",
         sources,
-        error: "AI providers are currently unavailable. Please configure GROQ_API_KEY or Workers AI.",
       };
     }
 
@@ -588,8 +498,9 @@ async function handleAI(request, env, ctx) {
   });
 }
 
-async function handleIngestImages(request, env) {
-  if (!isAuthorized(request, env)) {
+async function handleIngest(request, env) {
+  // Server-to-server route for the Go crawler (no browser Origin required, strictly Bearer token protected).
+  if (!isIngestAuthorized(request, env)) {
     return jsonResponse({ error: "Unauthorized" }, 401, env);
   }
   if (!env.DB_IMAGES) {
@@ -600,99 +511,77 @@ async function handleIngestImages(request, env) {
   try {
     body = await request.json();
   } catch {
-    return jsonResponse({ error: "Invalid JSON body" }, 400, env);
+    return jsonResponse({ error: "Invalid JSON payload" }, 400, env);
   }
 
-  const incoming = Array.isArray(body?.images) ? body.images : [];
-  if (incoming.length === 0) {
-    return jsonResponse({ inserted: 0, skipped: 0 }, 200, env);
+  const items = Array.isArray(body?.images) ? body.images : Array.isArray(body) ? body : [];
+  if (items.length === 0) {
+    return jsonResponse({ inserted: 0 }, 200, env);
   }
 
-  const batchItems = incoming.slice(0, MAX_IMAGE_BATCH);
   const statements = [];
-  let skipped = 0;
-
-  for (const item of batchItems) {
-    const imageUrl = sanitizeHttpUrl(item?.image_url);
-    const pageUrl = sanitizeHttpUrl(item?.page_url);
-    const altText = String(item?.alt_text || "").trim().slice(0, 500);
-
-    // Reject records without valid URLs or alt descriptions.
-    if (!imageUrl || !pageUrl || altText.length < 3) {
-      skipped += 1;
-      continue;
-    }
-
-    const domain = extractDomain(pageUrl, item?.domain);
-    const title = String(item?.title || "").trim().slice(0, 300);
-    const width = clampInt(item?.width, 0, 0, 20000);
-    const height = clampInt(item?.height, 0, 0, 20000);
+  for (const item of items.slice(0, 200)) {
+    const imageUrl = String(item?.image_url || "").trim();
+    const pageUrl = String(item?.page_url || "").trim();
+    if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) continue;
+    const domain = String(item?.domain || normalizeDomain(pageUrl || imageUrl));
+    const altText = String(item?.alt_text || "").slice(0, 400);
+    const title = String(item?.title || "").slice(0, 300);
+    const width = Number.isFinite(Number(item?.width)) ? Number(item.width) : null;
+    const height = Number.isFinite(Number(item?.height)) ? Number(item.height) : null;
 
     statements.push(
       env.DB_IMAGES.prepare(
         `
-        INSERT INTO images (image_url, page_url, domain, alt_text, title, width, height, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        ON CONFLICT(image_url) DO UPDATE SET
-          page_url = excluded.page_url,
-          domain = excluded.domain,
-          alt_text = excluded.alt_text,
-          title = CASE WHEN excluded.title != '' THEN excluded.title ELSE images.title END,
-          width = CASE WHEN excluded.width > 0 THEN excluded.width ELSE images.width END,
-          height = CASE WHEN excluded.height > 0 THEN excluded.height ELSE images.height END,
-          updated_at = datetime('now')
-      `
+          INSERT OR REPLACE INTO images (image_url, page_url, domain, alt_text, title, width, height)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        `
       ).bind(imageUrl, pageUrl, domain, altText, title, width, height)
     );
   }
 
   if (statements.length === 0) {
-    return jsonResponse({ inserted: 0, skipped }, 200, env);
+    return jsonResponse({ inserted: 0 }, 200, env);
   }
 
-  try {
-    await env.DB_IMAGES.batch(statements);
-    return jsonResponse({ inserted: statements.length, skipped }, 200, env);
-  } catch (err) {
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : "Database write failed" },
-      500,
-      env
-    );
-  }
+  await env.DB_IMAGES.batch(statements);
+  return jsonResponse({ inserted: statements.length }, 200, env);
 }
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(env) });
-    }
-
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
-    if (request.method === "GET" && (path === "/" || path === "/health")) {
-      return jsonResponse(
-        { status: "ok", service: "fogser-worker-gateway", version: "1.0" },
-        200,
-        env
-      );
+    // Crawler ingest route uses Bearer token auth instead of browser Origin header.
+    if (request.method === "POST" && (path === "/ingest" || path === "/ingest/images")) {
+      return handleIngest(request, env);
     }
 
-    if (request.method === "GET" && path === "/search") {
+    // Strict origin check: ONLY https://fogser.aurvezly.biz.id is permitted.
+    if (!isAllowedBrowserOrigin(request, env)) {
+      return forbiddenOriginResponse();
+    }
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: getCorsHeaders(env) });
+    }
+
+    if (request.method !== "GET") {
+      return jsonResponse({ error: "Method not allowed" }, 405, env);
+    }
+
+    if (path === "/health") {
+      return jsonResponse({ ok: true, service: "fogser-api", version: "1.0.0" }, 200, env);
+    }
+    if (path === "/search") {
       return handleSearch(request, env, ctx);
     }
-
-    if (request.method === "GET" && path === "/images") {
+    if (path === "/images") {
       return handleImages(request, env, ctx);
     }
-
-    if (request.method === "GET" && path === "/ai") {
+    if (path === "/ai") {
       return handleAI(request, env, ctx);
-    }
-
-    if (request.method === "POST" && (path === "/ingest-images" || path === "/ingest/images")) {
-      return handleIngestImages(request, env);
     }
 
     return jsonResponse({ error: "Not found" }, 404, env);

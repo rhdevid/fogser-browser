@@ -1,11 +1,18 @@
+import { useEffect, useRef } from 'react';
 import { ExternalLink, Shield } from 'lucide-react';
 import { getDomainLabel } from '../utils/url';
+import {
+  isNativeDesktop,
+  nativeViewportHide,
+  nativeViewportUpdate,
+} from '../utils/nativeBridge';
 
 interface WebFrameViewProps {
   url: string;
   zoom: number;
   reloadKey: number;
   privacyShield: boolean;
+  hiddenByOverlay?: boolean;
   onLoaded: () => void;
 }
 
@@ -14,9 +21,69 @@ export function WebFrameView({
   zoom,
   reloadKey,
   privacyShield,
+  hiddenByOverlay = false,
   onLoaded,
 }: WebFrameViewProps) {
   const scale = zoom / 100;
+  const native = isNativeDesktop();
+  const slotRef = useRef<HTMLDivElement>(null);
+
+  // In native desktop mode (tao + wry), synchronize the child native WebView
+  // bounds with this exact DOM slot so websites render without iframe limits.
+  useEffect(() => {
+    if (!native) return;
+    const el = slotRef.current;
+    if (!el) return;
+
+    const pushBounds = () => {
+      if (hiddenByOverlay) {
+        nativeViewportHide();
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8) {
+        nativeViewportHide();
+        return;
+      }
+      nativeViewportUpdate({
+        visible: true,
+        url,
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        zoom,
+      });
+    };
+
+    pushBounds();
+    const ro = new ResizeObserver(pushBounds);
+    ro.observe(el);
+    window.addEventListener('resize', pushBounds);
+
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', pushBounds);
+      nativeViewportHide();
+    };
+  }, [native, url, zoom, reloadKey, hiddenByOverlay]);
+
+  if (native) {
+    return (
+      <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-viewport)]">
+        <div
+          ref={slotRef}
+          className="flex-1 relative min-h-0 bg-[var(--bg-viewport)] flex items-center justify-center"
+        >
+          {hiddenByOverlay && (
+            <div className="text-[12px] text-[var(--text-muted)] px-4 text-center">
+              Viewing {getDomainLabel(url)}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-viewport)]">

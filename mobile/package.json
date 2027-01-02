@@ -1,0 +1,22 @@
+{
+  "name": "fogser-browser-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Fogser Browser v1.0.0 mobile wrapper for Android and iOS using Capacitor",
+  "scripts": {
+    "sync": "cap sync",
+    "android:add": "cap add android",
+    "ios:add": "cap add ios",
+    "android:open": "cap open android",
+    "ios:open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/ios": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^6.2.0"
+  }
+}

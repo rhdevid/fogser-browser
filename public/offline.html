@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0d0e10" />
+    <title>No Internet — Fogser</title>
+    <style>
+      :root {
+        color-scheme: dark light;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #0d0e10;
+        color: #f2f3f5;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      @media (prefers-color-scheme: light) {
+        body {
+          background: #f8f9fa;
+          color: #18181b;
+        }
+        .card {
+          border-color: #e4e4e7;
+          background: #ffffff;
+        }
+        .muted {
+          color: #52525b;
+        }
+        .code {
+          background: #f4f4f5;
+          border-color: #e4e4e7;
+          color: #52525b;
+        }
+      }
+      .card {
+        width: 100%;
+        max-width: 520px;
+        padding: 28px;
+        border-radius: 16px;
+        border: 1px solid #262930;
+        background: #14161a;
+      }
+      .code {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 6px;
+        border: 1px solid #2a2e36;
+        background: #1b1e24;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        color: #9ca3af;
+        margin-bottom: 14px;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 24px;
+        letter-spacing: -0.02em;
+      }
+      .muted {
+        color: #a1a1aa;
+        font-size: 14px;
+        line-height: 1.6;
+        margin: 0 0 18px;
+      }
+      ul {
+        margin: 0 0 22px;
+        padding-left: 20px;
+        font-size: 13.5px;
+        line-height: 1.7;
+      }
+      button {
+        height: 38px;
+        padding: 0 20px;
+        border: 0;
+        border-radius: 8px;
+        background: #f2f3f5;
+        color: #0d0e10;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="code">ERR_INTERNET_DISCONNECTED</div>
+      <h1>No internet</h1>
+      <p class="muted">
+        You are currently offline or your network changed. Fogser will reload automatically once your connection returns.
+      </p>
+      <ul>
+        <li>Check your Wi-Fi or mobile data connection</li>
+        <li>Turn off Airplane mode if enabled</li>
+        <li>Restart your router or move closer to a signal source</li>
+      </ul>
+      <button onclick="window.location.reload()">Reload</button>
+    </main>
+    <script>
+      window.addEventListener('online', function () {
+        window.location.reload();
+      });
+    </script>
+  </body>
+</html>

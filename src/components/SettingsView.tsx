@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { RotateCcw, Search } from 'lucide-react';
+import { RotateCcw, Search, Shield, ShieldOff } from 'lucide-react';
+import { isNativeDesktop } from '../utils/nativeBridge';
+import { getTranslations } from '../utils/i18n';
 import type {
   AccentColor,
   AuthUser,
@@ -41,6 +43,7 @@ interface SettingsViewProps {
   settings: BrowserSettings;
   authUser: AuthUser | null;
   readerTint: boolean;
+  totalBlocked?: number;
   onUpdate: (patch: Partial<BrowserSettings>) => void;
   onOpenAuthModal: () => void;
   onSignOut: () => void;
@@ -106,6 +109,7 @@ export function SettingsView({
   settings,
   authUser,
   readerTint,
+  totalBlocked = 0,
   onUpdate,
   onOpenAuthModal,
   onSignOut,
@@ -121,6 +125,13 @@ export function SettingsView({
   const [draftEmail, setDraftEmail] = useState(settings.userEmail);
   const [editingLocation, setEditingLocation] = useState(false);
   const [draftLocation, setDraftLocation] = useState(settings.downloadLocation);
+  const t = getTranslations(settings.language);
+  const nativeDesktop = isNativeDesktop();
+
+  const localizedTabs: Array<{ id: SettingsTab; label: string }> = TABS.map((tab) => ({
+    id: tab.id,
+    label: t.settings.tabs[tab.id],
+  }));
 
   const selectClass =
     'h-8 px-3 rounded-[7px] bg-[var(--bg-control)] border border-[var(--border-hairline)] text-[12.5px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)] cursor-pointer';
@@ -160,13 +171,17 @@ export function SettingsView({
         ),
       },
       {
-        tab: 'General',
-        title: 'Language',
-        description: 'Preferred display language for internal pages.',
+        tab: t.settings.tabs.general,
+        title: t.settings.general.languageTitle,
+        description: t.settings.general.languageDesc,
         control: (
           <select
             value={settings.language}
-            onChange={(e) => onUpdate({ language: e.target.value })}
+            onChange={(e) => {
+              const nextLang = e.target.value;
+              onUpdate({ language: nextLang });
+              onNotify(getTranslations(nextLang).toast.languageChanged);
+            }}
             className={selectClass}
           >
             <option value="English (US)">English (US)</option>
@@ -324,37 +339,85 @@ export function SettingsView({
         ),
       },
       {
-        tab: 'Privacy & Security',
-        title: 'Block third-party cookies',
-        description: 'Prevent sites from tracking across domains.',
+        tab: t.settings.shieldCard.heading,
+        title: t.settings.shieldCard.masterTitle,
+        description: t.settings.shieldCard.masterDesc,
+        control: (
+          <Toggle
+            checked={settings.shieldEnabled}
+            label={t.settings.shieldCard.masterTitle}
+            onChange={(v) => onUpdate({ shieldEnabled: v })}
+          />
+        ),
+      },
+      {
+        tab: t.settings.shieldCard.heading,
+        title: t.settings.shieldCard.adsTitle,
+        description: t.settings.shieldCard.adsDesc,
+        control: (
+          <Toggle
+            checked={settings.shieldBlockAds}
+            label={t.settings.shieldCard.adsTitle}
+            onChange={(v) => onUpdate({ shieldBlockAds: v })}
+          />
+        ),
+      },
+      {
+        tab: t.settings.shieldCard.heading,
+        title: t.settings.shieldCard.youtubeTitle,
+        description: t.settings.shieldCard.youtubeDesc,
+        control: (
+          <Toggle
+            checked={settings.shieldBlockYoutubeAds}
+            label={t.settings.shieldCard.youtubeTitle}
+            onChange={(v) => onUpdate({ shieldBlockYoutubeAds: v })}
+          />
+        ),
+      },
+      {
+        tab: t.settings.shieldCard.heading,
+        title: t.settings.shieldCard.cookiesTitle,
+        description: t.settings.shieldCard.cookiesDesc,
+        control: (
+          <Toggle
+            checked={settings.shieldBlockCookies}
+            label={t.settings.shieldCard.cookiesTitle}
+            onChange={(v) => onUpdate({ shieldBlockCookies: v })}
+          />
+        ),
+      },
+      {
+        tab: t.settings.tabs.privacy,
+        title: t.settings.privacy.thirdPartyTitle,
+        description: t.settings.privacy.thirdPartyDesc,
         control: (
           <Toggle
             checked={settings.blockThirdPartyCookies}
-            label="Block third-party cookies"
+            label={t.settings.privacy.thirdPartyTitle}
             onChange={(v) => onUpdate({ blockThirdPartyCookies: v })}
           />
         ),
       },
       {
-        tab: 'Privacy & Security',
-        title: 'HTTPS-Only Mode',
-        description: 'Upgrade typed domain names to HTTPS automatically.',
+        tab: t.settings.tabs.privacy,
+        title: t.settings.privacy.httpsTitle,
+        description: t.settings.privacy.httpsDesc,
         control: (
           <Toggle
             checked={settings.httpsOnlyMode}
-            label="HTTPS-Only Mode"
+            label={t.settings.privacy.httpsTitle}
             onChange={(v) => onUpdate({ httpsOnlyMode: v })}
           />
         ),
       },
       {
-        tab: 'Privacy & Security',
-        title: 'Send "Do Not Track"',
-        description: 'Include a Do Not Track request preference.',
+        tab: t.settings.tabs.privacy,
+        title: t.settings.privacy.dntTitle,
+        description: t.settings.privacy.dntDesc,
         control: (
           <Toggle
             checked={settings.doNotTrack}
-            label="Send Do Not Track"
+            label={t.settings.privacy.dntTitle}
             onChange={(v) => onUpdate({ doNotTrack: v })}
           />
         ),
@@ -426,7 +489,7 @@ export function SettingsView({
         {/* Top Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Settings
+            {t.settings.title}
           </h1>
           <div className="relative w-full sm:w-64">
             <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -434,7 +497,7 @@ export function SettingsView({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search settings"
+              placeholder={t.settings.searchPlaceholder}
               className="w-full h-9 pl-8 pr-3 rounded-[8px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
             />
           </div>
@@ -442,7 +505,7 @@ export function SettingsView({
 
         {/* Horizontal Sub-tabs */}
         <div className="flex items-center gap-5 overflow-x-auto fogser-scroll border-b border-[var(--border-hairline)] mb-7">
-          {TABS.map((tab) => {
+          {localizedTabs.map((tab) => {
             const isActive = !q && activeTab === tab.id;
             return (
               <button
@@ -468,7 +531,7 @@ export function SettingsView({
         {matchesSearch ? (
           matchesSearch.length === 0 ? (
             <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] py-14 text-center text-[13px] text-[var(--text-muted)]">
-              No settings match &ldquo;{query}&rdquo;.
+              {t.settings.noMatches} &ldquo;{query}&rdquo;.
             </div>
           ) : (
             <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
@@ -527,7 +590,7 @@ export function SettingsView({
                           onClick={onSignOut}
                           className={btnClass}
                         >
-                          Sign out
+                          {t.settings.profile.signOut}
                         </button>
                       ) : (
                         <button
@@ -535,7 +598,7 @@ export function SettingsView({
                           onClick={onOpenAuthModal}
                           className="h-8 px-3.5 rounded-[7px] bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-fg)] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
                         >
-                          Sign in
+                          {t.settings.profile.signIn}
                         </button>
                       )}
                       <button
@@ -547,7 +610,7 @@ export function SettingsView({
                         }}
                         className={btnClass}
                       >
-                        {editingProfile ? 'Cancel' : 'Edit Profile'}
+                        {editingProfile ? t.settings.profile.cancel : t.settings.profile.editProfile}
                       </button>
                     </div>
                   </div>
@@ -555,7 +618,7 @@ export function SettingsView({
                   {editingProfile && (
                     <div className="mt-5 pt-4 border-t border-[var(--border-hairline)] grid sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
                       <label className="block">
-                        <span className="block text-[11px] text-[var(--text-muted)] mb-1">Display name</span>
+                        <span className="block text-[11px] text-[var(--text-muted)] mb-1">{t.settings.profile.displayName}</span>
                         <input
                           type="text"
                           value={draftName}
@@ -564,7 +627,7 @@ export function SettingsView({
                         />
                       </label>
                       <label className="block">
-                        <span className="block text-[11px] text-[var(--text-muted)] mb-1">Email label</span>
+                        <span className="block text-[11px] text-[var(--text-muted)] mb-1">{t.settings.profile.emailLabel}</span>
                         <input
                           type="text"
                           value={draftEmail}
@@ -584,7 +647,7 @@ export function SettingsView({
                         }}
                         className="h-9 px-4 rounded-[7px] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] text-[12px] font-semibold hover:bg-[var(--btn-primary-hover)] cursor-pointer"
                       >
-                        Save
+                        {t.settings.profile.save}
                       </button>
                     </div>
                   )}
@@ -592,8 +655,8 @@ export function SettingsView({
 
                 <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
                   <SettingRow
-                    title="Passwords & Autofill"
-                    description="Offer to save passwords when signing in to supported pages."
+                    title={t.settings.profile.passwordsTitle}
+                    description={t.settings.profile.passwordsDesc}
                     control={
                       <Toggle
                         checked={settings.offerSavePasswords}
@@ -610,8 +673,8 @@ export function SettingsView({
             {activeTab === 'general' && (
               <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
                 <SettingRow
-                  title="On startup"
-                  description="Choose what Fogser shows when you open it."
+                  title={t.settings.general.startupTitle}
+                  description={t.settings.general.startupDesc}
                   control={
                     <select
                       value={settings.startupBehavior}
@@ -620,25 +683,37 @@ export function SettingsView({
                       }
                       className={selectClass}
                     >
-                      <option value="newtab">Open the New Tab page</option>
-                      <option value="restore">Continue where you left off</option>
+                      <option value="newtab">{t.settings.general.startupNewTab}</option>
+                      <option value="restore">{t.settings.general.startupRestore}</option>
                     </select>
                   }
                 />
                 <SettingRow
-                  title="Default browser"
-                  description="Fogser is running as a web browser shell in this window."
+                  title={t.settings.general.defaultBrowserTitle}
+                  description={
+                    nativeDesktop
+                      ? t.settings.general.defaultBrowserDescDesktop
+                      : t.settings.general.defaultBrowserDescWeb
+                  }
                   control={
-                    <span className="text-[12px] text-[var(--text-muted)]">Web preview mode</span>
+                    <span className="text-[12px] text-[var(--text-muted)]">
+                      {nativeDesktop
+                        ? t.settings.general.defaultBrowserBadgeDesktop
+                        : t.settings.general.defaultBrowserBadgeWeb}
+                    </span>
                   }
                 />
                 <SettingRow
-                  title="Language"
-                  description="Preferred language for menus and internal pages."
+                  title={t.settings.general.languageTitle}
+                  description={t.settings.general.languageDesc}
                   control={
                     <select
                       value={settings.language}
-                      onChange={(e) => onUpdate({ language: e.target.value })}
+                      onChange={(e) => {
+                        const nextLang = e.target.value;
+                        onUpdate({ language: nextLang });
+                        onNotify(getTranslations(nextLang).toast.languageChanged);
+                      }}
                       className={selectClass}
                     >
                       <option value="English (US)">English (US)</option>
@@ -647,23 +722,23 @@ export function SettingsView({
                   }
                 />
                 <SettingRow
-                  title="Check spelling while typing"
-                  description="Highlight spelling mistakes inside text fields."
+                  title={t.settings.general.spellingTitle}
+                  description={t.settings.general.spellingDesc}
                   control={
                     <Toggle
                       checked={settings.checkSpelling}
-                      label="Check spelling while typing"
+                      label={t.settings.general.spellingTitle}
                       onChange={(v) => onUpdate({ checkSpelling: v })}
                     />
                   }
                 />
                 <SettingRow
-                  title="Keyboard shortcut hint"
-                  description="Show subtle shortcut keys at the bottom-left of New Tab."
+                  title={t.settings.general.keyboardHintTitle}
+                  description={t.settings.general.keyboardHintDesc}
                   control={
                     <Toggle
                       checked={settings.showKeyboardHint}
-                      label="Keyboard shortcut hint"
+                      label={t.settings.general.keyboardHintTitle}
                       onChange={(v) => onUpdate({ showKeyboardHint: v })}
                     />
                   }
@@ -676,8 +751,8 @@ export function SettingsView({
               <div className="space-y-4">
                 <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
                   <SettingRow
-                    title="Theme mode"
-                    description="Choose Dark, Light, or follow your operating system preference."
+                    title={t.settings.appearance.themeModeTitle}
+                    description={t.settings.appearance.themeModeDesc}
                     control={
                       <div className="flex items-center gap-1 p-1 rounded-[8px] bg-[var(--bg-input)] border border-[var(--border-hairline)]">
                         {(['dark', 'light', 'system'] as ThemeMode[]).map((mode) => (
@@ -694,21 +769,21 @@ export function SettingsView({
                                 themeTone: nextIsLight ? 'paper' : 'carbon',
                               });
                             }}
-                            className={`px-3 py-1 rounded-[6px] text-[12px] font-medium capitalize transition-colors cursor-pointer whitespace-nowrap ${
+                            className={`px-3 py-1 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                               settings.themeMode === mode
                                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
                                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                             }`}
                           >
-                            {mode}
+                            {t.settings.appearance[mode]}
                           </button>
                         ))}
                       </div>
                     }
                   />
                   <SettingRow
-                    title="Surface theme"
-                    description="Subtle background palette matched to your current mode."
+                    title={t.settings.appearance.surfaceTitle}
+                    description={t.settings.appearance.surfaceDesc}
                     control={
                       <select
                         value={settings.themeTone}
@@ -988,8 +1063,8 @@ export function SettingsView({
             {activeTab === 'search' && (
               <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
                 <SettingRow
-                  title="Default search engine"
-                  description="Used when entering search queries in the address bar."
+                  title={t.settings.search.engineTitle}
+                  description={t.settings.search.engineDesc}
                   control={
                     <select
                       value={settings.searchEngine}
@@ -1006,23 +1081,23 @@ export function SettingsView({
                   }
                 />
                 <SettingRow
-                  title="Show search suggestions"
-                  description="Suggest matching internal pages and bookmarks while typing."
+                  title={t.settings.search.suggestionsTitle}
+                  description={t.settings.search.suggestionsDesc}
                   control={
                     <Toggle
                       checked={settings.showSearchSuggestions}
-                      label="Show search suggestions"
+                      label={t.settings.search.suggestionsTitle}
                       onChange={(v) => onUpdate({ showSearchSuggestions: v })}
                     />
                   }
                 />
                 <SettingRow
-                  title="Address bar search shortcuts"
-                  description="Allow fogser:// shortcuts like fogser://history and fogser://settings."
+                  title={t.settings.search.shortcutsTitle}
+                  description={t.settings.search.shortcutsDesc}
                   control={
                     <Toggle
                       checked={settings.addressBarShortcuts}
-                      label="Address bar search shortcuts"
+                      label={t.settings.search.shortcutsTitle}
                       onChange={(v) => onUpdate({ addressBarShortcuts: v })}
                     />
                   }
@@ -1032,64 +1107,151 @@ export function SettingsView({
 
             {/* Privacy & Security Tab */}
             {activeTab === 'privacy' && (
-              <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
-                <SettingRow
-                  title="Block third-party cookies"
-                  description="Apply stricter isolation for embedded web frames."
-                  control={
-                    <Toggle
-                      checked={settings.blockThirdPartyCookies}
-                      label="Block third-party cookies"
-                      onChange={(v) => onUpdate({ blockThirdPartyCookies: v })}
+              <div className="space-y-4">
+                {/* Fogser Shield & Privacy Card */}
+                <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-toolbar)]">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-[8px] flex items-center justify-center shrink-0 border ${
+                          settings.shieldEnabled
+                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-500'
+                            : 'bg-[var(--bg-chip)] border-[var(--border-hairline)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {settings.shieldEnabled ? (
+                          <Shield className="w-[18px] h-[18px]" strokeWidth={1.85} />
+                        ) : (
+                          <ShieldOff className="w-[18px] h-[18px]" strokeWidth={1.85} />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+                          {t.settings.shieldCard.heading}
+                        </div>
+                        <div className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                          {t.settings.shieldCard.subheading}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="px-2.5 py-1 rounded-[6px] bg-[var(--bg-chip)] border border-[var(--border-hairline)] text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums shrink-0">
+                      {t.settings.shieldCard.blockedTotal}: {totalBlocked}
+                    </div>
+                  </div>
+                  <div className="divide-y divide-[var(--border-hairline)]">
+                    <SettingRow
+                      title={t.settings.shieldCard.masterTitle}
+                      description={t.settings.shieldCard.masterDesc}
+                      control={
+                        <Toggle
+                          checked={settings.shieldEnabled}
+                          label={t.settings.shieldCard.masterTitle}
+                          onChange={(v) => onUpdate({ shieldEnabled: v })}
+                        />
+                      }
                     />
-                  }
-                />
-                <SettingRow
-                  title="HTTPS-Only Mode"
-                  description="Always upgrade typed domain names to secure https:// URLs."
-                  control={
-                    <Toggle
-                      checked={settings.httpsOnlyMode}
-                      label="HTTPS-Only Mode"
-                      onChange={(v) => onUpdate({ httpsOnlyMode: v })}
-                    />
-                  }
-                />
-                <SettingRow
-                  title="Send &ldquo;Do Not Track&rdquo;"
-                  description="Send a privacy preference header where supported."
-                  control={
-                    <Toggle
-                      checked={settings.doNotTrack}
-                      label="Send Do Not Track"
-                      onChange={(v) => onUpdate({ doNotTrack: v })}
-                    />
-                  }
-                />
-                <SettingRow
-                  title="Clear browsing data on exit"
-                  description="Automatically clear history when closing the window."
-                  control={
-                    <Toggle
-                      checked={settings.clearDataOnExit}
-                      label="Clear browsing data on exit"
-                      onChange={(v) => onUpdate({ clearDataOnExit: v })}
-                    />
-                  }
-                />
-                <SettingRow
-                  title="Clear browsing data"
-                  description="Delete saved history, downloads, and temporary state."
-                  control={
-                    <button
-                      type="button"
-                      onClick={onClearBrowsingData}
-                      className="h-8 px-3.5 rounded-[7px] border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-[12px] font-medium text-red-600 dark:text-red-300 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Clear browsing data
-                    </button>
-                  }
-                />
+                    <div className={settings.shieldEnabled ? '' : 'opacity-55'}>
+                      <SettingRow
+                        title={t.settings.shieldCard.adsTitle}
+                        description={t.settings.shieldCard.adsDesc}
+                        control={
+                          <Toggle
+                            checked={settings.shieldBlockAds}
+                            label={t.settings.shieldCard.adsTitle}
+                            onChange={(v) => onUpdate({ shieldBlockAds: v })}
+                          />
+                        }
+                      />
+                    </div>
+                    <div className={settings.shieldEnabled ? '' : 'opacity-55'}>
+                      <SettingRow
+                        title={t.settings.shieldCard.youtubeTitle}
+                        description={t.settings.shieldCard.youtubeDesc}
+                        control={
+                          <Toggle
+                            checked={settings.shieldBlockYoutubeAds}
+                            label={t.settings.shieldCard.youtubeTitle}
+                            onChange={(v) => onUpdate({ shieldBlockYoutubeAds: v })}
+                          />
+                        }
+                      />
+                    </div>
+                    <div className={settings.shieldEnabled ? '' : 'opacity-55'}>
+                      <SettingRow
+                        title={t.settings.shieldCard.cookiesTitle}
+                        description={t.settings.shieldCard.cookiesDesc}
+                        control={
+                          <Toggle
+                            checked={settings.shieldBlockCookies}
+                            label={t.settings.shieldCard.cookiesTitle}
+                            onChange={(v) => onUpdate({ shieldBlockCookies: v })}
+                          />
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Standard Privacy & Security Controls */}
+                <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
+                  <SettingRow
+                    title={t.settings.privacy.thirdPartyTitle}
+                    description={t.settings.privacy.thirdPartyDesc}
+                    control={
+                      <Toggle
+                        checked={settings.blockThirdPartyCookies}
+                        label={t.settings.privacy.thirdPartyTitle}
+                        onChange={(v) => onUpdate({ blockThirdPartyCookies: v })}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    title={t.settings.privacy.httpsTitle}
+                    description={t.settings.privacy.httpsDesc}
+                    control={
+                      <Toggle
+                        checked={settings.httpsOnlyMode}
+                        label={t.settings.privacy.httpsTitle}
+                        onChange={(v) => onUpdate({ httpsOnlyMode: v })}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    title={t.settings.privacy.dntTitle}
+                    description={t.settings.privacy.dntDesc}
+                    control={
+                      <Toggle
+                        checked={settings.doNotTrack}
+                        label={t.settings.privacy.dntTitle}
+                        onChange={(v) => onUpdate({ doNotTrack: v })}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    title={t.settings.privacy.clearOnExitTitle}
+                    description={t.settings.privacy.clearOnExitDesc}
+                    control={
+                      <Toggle
+                        checked={settings.clearDataOnExit}
+                        label={t.settings.privacy.clearOnExitTitle}
+                        onChange={(v) => onUpdate({ clearDataOnExit: v })}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    title={t.settings.privacy.clearDataTitle}
+                    description={t.settings.privacy.clearDataDesc}
+                    control={
+                      <button
+                        type="button"
+                        onClick={onClearBrowsingData}
+                        className="h-8 px-3.5 rounded-[7px] border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-[12px] font-medium text-red-600 dark:text-red-300 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {t.settings.privacy.clearDataBtn}
+                      </button>
+                    }
+                  />
+                </div>
               </div>
             )}
 
@@ -1219,7 +1381,7 @@ export function SettingsView({
                   </span>
                 </div>
                 <p className="text-[13px] font-medium text-[var(--text-secondary)] mt-3">
-                  Fogser Browser v1.4.2 (Official Build) 64-bit
+                  Fogser Browser v1.0.0 (Official Release) 64-bit
                 </p>
                 <p className="text-[12.5px] text-[var(--text-muted)] mt-1">
                   Fogser is up to date · Default search engine: Fogser Search
@@ -1227,7 +1389,7 @@ export function SettingsView({
                 <div className="flex flex-wrap items-center justify-center gap-2.5 mt-7">
                   <button
                     type="button"
-                    onClick={() => onNotify('Fogser is up to date (v1.4.2)')}
+                    onClick={() => onNotify('Fogser is up to date (v1.0.0)')}
                     className="h-9 px-4 rounded-[8px] bg-[var(--bg-control)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-hairline)] text-[12.5px] font-medium text-[var(--text-primary)] inline-flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <span>Check for updates</span>

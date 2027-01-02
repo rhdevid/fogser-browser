@@ -4,15 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
 )
-
-const maxTursoConsecutiveFailures = 2
 
 func envInt(key string, fallback int) int {
 	raw := strings.TrimSpace(os.Getenv(key))
@@ -26,7 +24,7 @@ func envInt(key string, fallback int) int {
 	return n
 }
 
-func firstNonEmpty(keys ...string) string {
+func firstEnv(keys ...string) string {
 	for _, k := range keys {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			return v
@@ -35,188 +33,167 @@ func firstNonEmpty(keys ...string) string {
 	return ""
 }
 
-func loadConfig() Config {
-	var seeds []string
-	for _, s := range strings.Split(os.Getenv("SEED_URLS"), ",") {
-		if trimmed := strings.TrimSpace(s); trimmed != "" {
-			seeds = append(seeds, trimmed)
+func parseSeeds(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
 		}
 	}
+	return out
+}
+
+func loadConfig() Config {
+	pagesURL := firstEnv("TURSO_PAGES_URL", "TURSO_DATABASE_URL")
+	pagesToken := firstEnv("TURSO_PAGES_TOKEN", "TURSO_AUTH_TOKEN")
+	queueURL := firstEnv("TURSO_QUEUE_URL", "TURSO_PAGES_URL", "TURSO_DATABASE_URL")
+	queueToken := firstEnv("TURSO_QUEUE_TOKEN", "TURSO_PAGES_TOKEN", "TURSO_AUTH_TOKEN")
 
 	return Config{
-		TursoPagesURL:       firstNonEmpty("TURSO_PAGES_URL", "TURSO_DATABASE_URL"),
-		TursoPagesToken:     firstNonEmpty("TURSO_PAGES_TOKEN", "TURSO_AUTH_TOKEN"),
-		TursoQueueURL:       firstNonEmpty("TURSO_QUEUE_URL", "TURSO_DATABASE_URL", "TURSO_PAGES_URL"),
-		TursoQueueToken:     firstNonEmpty("TURSO_QUEUE_TOKEN", "TURSO_AUTH_TOKEN", "TURSO_PAGES_TOKEN"),
-		GatewayWorkerURL:    firstNonEmpty("GATEWAY_WORKER_URL"),
-		GatewayIngestToken:  firstNonEmpty("GATEWAY_INGEST_TOKEN"),
-		FallbackWorkerURL:   firstNonEmpty("WORKER_FALLBACK_URL", "FALLBACK_WORKER_URL"),
-		FallbackIngestToken: firstNonEmpty("FALLBACK_INGEST_TOKEN"),
+		TursoPagesURL:       pagesURL,
+		TursoPagesToken:     pagesToken,
+		TursoQueueURL:       queueURL,
+		TursoQueueToken:     queueToken,
+		GatewayWorkerURL:    strings.TrimSpace(os.Getenv("GATEWAY_WORKER_URL")),
+		GatewayIngestToken:  strings.TrimSpace(os.Getenv("GATEWAY_INGEST_TOKEN")),
+		FallbackWorkerURL:   strings.TrimSpace(os.Getenv("WORKER_FALLBACK_URL")),
+		FallbackIngestToken: strings.TrimSpace(os.Getenv("FALLBACK_INGEST_TOKEN")),
+		SeedURLs:            parseSeeds(os.Getenv("SEED_URLS")),
 		BatchSize:           envInt("CRAWL_BATCH_SIZE", 100),
 		Workers:             envInt("CRAWL_WORKERS", 50),
 		MaxDepth:            envInt("CRAWL_MAX_DEPTH", 3),
 		MaxRuntime:          time.Duration(envInt("CRAWL_MAX_RUNTIME_MIN", 20)) * time.Minute,
 		RequestTimeout:      time.Duration(envInt("CRAWL_TIMEOUT_SEC", 15)) * time.Second,
-		MaxLinksPerPage:     envInt("CRAWL_MAX_LINKS_PER_PAGE", 25),
-		MaxImagesPerPage:    envInt("CRAWL_MAX_IMAGES_PER_PAGE", 15),
-		SeedURLs:            seeds,
+		UserAgent:           "FogserBot/1.0 (+https://fogser.aurvezly.biz.id)",
 	}
 }
 
 func main() {
 	cfg := loadConfig()
-	if cfg.TursoQueueURL == "" || cfg.TursoQueueToken == "" {
-		log.Fatal("TURSO_QUEUE_URL (or TURSO_DATABASE_URL) and its auth token must be set")
-	}
 	if cfg.TursoPagesURL == "" || cfg.TursoPagesToken == "" {
-		log.Fatal("TURSO_PAGES_URL (or TURSO_DATABASE_URL) and its auth token must be set")
+		log.Fatal("Missing TURSO_PAGES_URL / TURSO_PAGES_TOKEN (or TURSO_DATABASE_URL / TURSO_AUTH_TOKEN)")
 	}
 
-	rootCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	pagesDB := newTursoClient(cfg.TursoPagesURL, cfg.TursoPagesToken)
+	queueDB := newTursoClient(cfg.TursoQueueURL, cfg.TursoQueueToken)
 
-	ctx, cancel := context.WithTimeout(rootCtx, cfg.MaxRuntime)
-	defer cancel()
-
-	started := time.Now()
-	tursoQueue := NewTursoClient(cfg.TursoQueueURL, cfg.TursoQueueToken, cfg.RequestTimeout)
-	tursoPages := NewTursoClient(cfg.TursoPagesURL, cfg.TursoPagesToken, cfg.RequestTimeout)
-	d1 := NewD1IngestClient(
-		cfg.GatewayWorkerURL,
-		cfg.GatewayIngestToken,
-		cfg.FallbackWorkerURL,
-		cfg.FallbackIngestToken,
-		cfg.RequestTimeout,
-	)
-
-	if err := tursoQueue.SeedIfEmpty(ctx, cfg.SeedURLs); err != nil {
-		log.Printf("seed warning: %v", err)
+	if err := queueDB.ResetStaleProcessing(); err != nil {
+		log.Printf("warning: failed to reset stale queue rows: %v", err)
 	}
 
-	items, err := tursoQueue.ClaimBatch(ctx, cfg.BatchSize)
+	if len(cfg.SeedURLs) > 0 {
+		if err := queueDB.EnqueueURLs(cfg.SeedURLs, 0, 80); err != nil {
+			log.Printf("warning: failed to seed URLs: %v", err)
+		} else {
+			log.Printf("Seeded %d URL(s) into crawl_queue", len(cfg.SeedURLs))
+		}
+	}
+
+	items, err := queueDB.ClaimBatch(cfg.BatchSize)
 	if err != nil {
-		log.Fatalf("claim batch failed: %v", err)
+		log.Fatalf("failed to claim queue batch: %v", err)
 	}
 	if len(items) == 0 {
-		fmt.Println("No pending URLs in crawl_queue.")
+		log.Println("Queue is empty — no pending URLs to crawl.")
 		return
 	}
 
-	fmt.Printf(
-		"Crawling %d URLs with %d concurrent workers (deadline=%s)...\n",
-		len(items),
-		cfg.Workers,
-		cfg.MaxRuntime,
+	log.Printf("Claimed %d URL(s); starting %d concurrent workers (max depth %d)", len(items), cfg.Workers, cfg.MaxDepth)
+
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.MaxRuntime)
+	defer cancel()
+
+	client := &http.Client{
+		Timeout: cfg.RequestTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			if isPrivateOrLocalHost(req.URL.Hostname()) {
+				return fmt.Errorf("redirect to private host blocked")
+			}
+			return nil
+		},
+	}
+
+	jobs := make(chan QueueItem, len(items))
+	results := make(chan CrawlOutcome, len(items))
+	for _, it := range items {
+		jobs <- it
+	}
+	close(jobs)
+
+	workerCount := cfg.Workers
+	if workerCount > len(items) {
+		workerCount = len(items)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < workerCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				if ctx.Err() != nil {
+					results <- CrawlOutcome{Item: item, ErrMessage: "batch runtime reached"}
+					continue
+				}
+				results <- crawlOne(ctx, client, cfg, item)
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	var (
+		outcomes  []CrawlOutcome
+		pages     []CrawledPage
+		images    []CrawledImage
+		newLinks  []string
+		seenLinks = make(map[string]bool)
+		failCount int
 	)
-	results := runCrawlWorkers(ctx, cfg, items)
 
-	pages := make([]PageRecord, 0, len(results))
-	images := make([]ImageRecord, 0)
-	nextQueue := make([]QueueItem, 0)
-	skipped := 0
-	failed := 0
-
-	for _, r := range results {
-		if r.Skipped {
-			skipped++
+	for out := range results {
+		outcomes = append(outcomes, out)
+		if out.ErrMessage != "" {
+			failCount++
 			continue
 		}
-		if r.Err != nil || r.Page == nil {
-			failed++
-			continue
+		if out.Page != nil {
+			pages = append(pages, *out.Page)
 		}
-		pages = append(pages, *r.Page)
-		images = append(images, r.Images...)
-		for _, link := range r.Discovered {
-			dom := domainFromURL(link)
-			score, _ := calculatePriorityScore(link, dom, "", false)
-			nextQueue = append(nextQueue, QueueItem{
-				URL:      link,
-				Domain:   dom,
-				Priority: score,
-				Depth:    r.Item.Depth + 1,
-			})
-		}
-	}
-
-	// Circuit breaker: write pages in chunks to Turso Account 1.
-	// After 2 consecutive failures, permanently switch remaining writes for this session
-	// to Cloudflare D1 Account 2 via worker-fallback (/ingest-pages).
-	const chunkSize = 25
-	tursoSaved := 0
-	fallbackSaved := 0
-	consecutiveFailures := 0
-	circuitOpen := false
-
-	for i := 0; i < len(pages); i += chunkSize {
-		end := i + chunkSize
-		if end > len(pages) {
-			end = len(pages)
-		}
-		chunk := pages[i:end]
-
-		if !circuitOpen {
-			if err := tursoPages.SavePagesChunk(ctx, chunk); err != nil {
-				consecutiveFailures++
-				log.Printf("turso save chunk failed (%d/%d): %v", consecutiveFailures, maxTursoConsecutiveFailures, err)
-
-				// Replicate the failed chunk immediately to fallback D1 Account 2.
-				n, fbErr := d1.PushPagesFallback(ctx, chunk)
-				if fbErr != nil {
-					log.Printf("fallback ingest error: %v", fbErr)
-				} else {
-					fallbackSaved += n
-				}
-
-				if consecutiveFailures >= maxTursoConsecutiveFailures {
-					circuitOpen = true
-					log.Println("circuit breaker tripped: switching all remaining page writes to D1 Account 2 fallback")
-				}
-				continue
-			}
-
-			consecutiveFailures = 0
-			tursoSaved += len(chunk)
-
-			// Keep fallback index warm with a best-effort replica when configured.
-			n, fbErr := d1.PushPagesFallback(ctx, chunk)
-			if fbErr != nil {
-				log.Printf("fallback replication warning: %v", fbErr)
-			} else {
-				fallbackSaved += n
-			}
-		} else {
-			n, fbErr := d1.PushPagesFallback(ctx, chunk)
-			if fbErr != nil {
-				log.Printf("fallback ingest error: %v", fbErr)
-			} else {
-				fallbackSaved += n
+		images = append(images, out.Images...)
+		for _, link := range out.OutLinks {
+			if !seenLinks[link] {
+				seenLinks[link] = true
+				newLinks = append(newLinks, link)
 			}
 		}
 	}
 
-	if err := tursoQueue.EnqueueURLs(ctx, nextQueue); err != nil {
-		log.Printf("enqueue error: %v", err)
+	if err := pagesDB.UpsertPages(pages); err != nil {
+		log.Fatalf("failed to upsert pages into Turso: %v", err)
 	}
-	if err := tursoQueue.MarkResults(ctx, results); err != nil {
-		log.Printf("mark results error: %v", err)
+	if err := queueDB.MarkQueueResults(outcomes); err != nil {
+		log.Printf("warning: failed to update queue statuses: %v", err)
+	}
+	if len(newLinks) > 0 {
+		if len(newLinks) > 1000 {
+			newLinks = newLinks[:1000]
+		}
+		if err := queueDB.EnqueueURLs(newLinks, 1, 10); err != nil {
+			log.Printf("warning: failed to enqueue discovered links: %v", err)
+		}
 	}
 
-	imagesPushed, err := d1.PushImages(ctx, images)
-	if err != nil {
-		log.Printf("gateway images ingest error: %v", err)
+	if err := pushImagesToGateway(cfg, images); err != nil {
+		log.Printf("warning: failed to push images to worker-gateway: %v", err)
+	}
+	if err := pushPagesToFallback(cfg, pages); err != nil {
+		log.Printf("warning: failed to push pages to worker-fallback: %v", err)
 	}
 
-	fmt.Printf(
-		"Done in %s — pages=%d, turso_saved=%d, fallback_saved=%d, circuit_open=%t, skipped=%d, failed=%d, discovered=%d, images_pushed=%d\n",
-		time.Since(started).Round(time.Millisecond),
-		len(pages),
-		tursoSaved,
-		fallbackSaved,
-		circuitOpen,
-		skipped,
-		failed,
-		len(nextQueue),
-		imagesPushed,
-	)
+	log.Printf("Crawl complete: %d pages indexed, %d failed, %d images extracted, %d links queued",
+		len(pages), failCount, len(images), len(newLinks))
 }

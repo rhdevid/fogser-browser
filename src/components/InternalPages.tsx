@@ -29,6 +29,7 @@ import {
   STANDALONE_HTML,
   STANDALONE_JS,
 } from '../utils/standaloneSource';
+import { getTranslations } from '../utils/i18n';
 
 export { SettingsView } from './SettingsView';
 
@@ -72,6 +73,7 @@ function groupByDate<T>(items: T[], getTimestamp: (item: T) => number): Array<[s
 interface HistoryViewProps {
   history: HistoryEntry[];
   readerTint: boolean;
+  language?: string;
   onOpen: (url: string) => void;
   onRemove: (id: string) => void;
   onClearAll: () => void;
@@ -80,11 +82,13 @@ interface HistoryViewProps {
 export function HistoryView({
   history,
   readerTint,
+  language = 'English (US)',
   onOpen,
   onRemove,
   onClearAll,
 }: HistoryViewProps) {
   const [query, setQuery] = useState('');
+  const t = getTranslations(language);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -106,7 +110,7 @@ export function HistoryView({
       <div className="max-w-[920px] mx-auto px-6 sm:px-10 pt-8 pb-12">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[var(--border-hairline)]">
           <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            History
+            {t.pages.historyTitle}
           </h1>
           <div className="flex items-center gap-2.5 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-64">
@@ -115,7 +119,7 @@ export function HistoryView({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search history"
+                placeholder={t.pages.searchHistory}
                 className="w-full h-9 pl-8 pr-3 rounded-[8px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
               />
             </div>
@@ -125,7 +129,7 @@ export function HistoryView({
               disabled={history.length === 0}
               className="h-9 px-3.5 rounded-[8px] border border-red-500/30 bg-red-500/[0.08] hover:bg-red-500/[0.16] disabled:opacity-40 disabled:hover:bg-red-500/[0.08] text-[12px] font-medium text-red-600 dark:text-red-300 transition-colors cursor-pointer disabled:cursor-default whitespace-nowrap shrink-0"
             >
-              Clear browsing data
+              {t.pages.clearBrowsingData}
             </button>
           </div>
         </div>
@@ -135,7 +139,7 @@ export function HistoryView({
             <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] py-20 px-6 flex flex-col items-center text-center">
               <Clock className="w-8 h-8 text-[var(--text-muted)] mb-3" strokeWidth={1.5} />
               <div className="text-[14px] font-medium text-[var(--text-secondary)]">
-                {query.trim() ? 'No matching history entries' : 'No browsing history yet'}
+                {query.trim() ? 'No matching history entries' : t.pages.noHistory}
               </div>
               <p className="text-[12.5px] text-[var(--text-muted)] mt-1 max-w-sm">
                 {query.trim()
@@ -200,6 +204,7 @@ export function HistoryView({
 interface DownloadsViewProps {
   downloads: DownloadItem[];
   readerTint: boolean;
+  language?: string;
   onExportHtml: (
     fileName: string,
     content: string,
@@ -213,11 +218,13 @@ interface DownloadsViewProps {
 export function DownloadsView({
   downloads,
   readerTint,
+  language = 'English (US)',
   onExportHtml,
   onRemove,
   onClearAll,
 }: DownloadsViewProps) {
   const [query, setQuery] = useState('');
+  const t = getTranslations(language);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -251,7 +258,7 @@ export function DownloadsView({
       <div className="max-w-[920px] mx-auto px-6 sm:px-10 pt-8 pb-12">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[var(--border-hairline)]">
           <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Downloads
+            {t.pages.downloadsTitle}
           </h1>
           <div className="flex items-center gap-2.5 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-64">
@@ -260,7 +267,7 @@ export function DownloadsView({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search downloads"
+                placeholder={t.pages.searchDownloads}
                 className="w-full h-9 pl-8 pr-3 rounded-[8px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
               />
             </div>
@@ -270,7 +277,7 @@ export function DownloadsView({
               disabled={downloads.length === 0}
               className="h-9 px-3.5 rounded-[8px] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-hairline)] disabled:opacity-40 text-[12px] font-medium text-[var(--text-secondary)] transition-colors cursor-pointer disabled:cursor-default whitespace-nowrap shrink-0"
             >
-              Clear all
+              {t.pages.clearAll}
             </button>
           </div>
         </div>
@@ -280,7 +287,7 @@ export function DownloadsView({
             <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] py-20 px-6 flex flex-col items-center text-center">
               <Download className="w-8 h-8 text-[var(--text-muted)] mb-3" strokeWidth={1.5} />
               <div className="text-[14px] font-medium text-[var(--text-secondary)]">
-                {query.trim() ? 'No matching downloads' : 'No downloads yet'}
+                {query.trim() ? 'No matching downloads' : t.pages.noDownloads}
               </div>
               <p className="text-[12.5px] text-[var(--text-muted)] mt-1 max-w-sm">
                 {query.trim()
@@ -361,6 +368,7 @@ export function DownloadsView({
 interface BookmarksViewProps {
   bookmarks: BookmarkItem[];
   readerTint: boolean;
+  language?: string;
   onOpen: (url: string) => void;
   onAdd: (title: string, url: string, folder: BookmarkFolder) => void;
   onUpdate: (id: string, title: string, url: string, folder: BookmarkFolder) => void;
@@ -372,6 +380,7 @@ interface BookmarksViewProps {
 export function BookmarksView({
   bookmarks,
   readerTint,
+  language = 'English (US)',
   onOpen,
   onAdd,
   onUpdate,
@@ -380,6 +389,7 @@ export function BookmarksView({
   onRemove,
 }: BookmarksViewProps) {
   const [query, setQuery] = useState('');
+  const t = getTranslations(language);
   const [activeFolder, setActiveFolder] = useState<'All' | BookmarkFolder>('All');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -473,7 +483,7 @@ export function BookmarksView({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[var(--border-hairline)]">
           <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Bookmarks
+            {t.pages.bookmarksTitle}
           </h1>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-56">
@@ -482,7 +492,7 @@ export function BookmarksView({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search bookmarks"
+                placeholder={t.pages.searchBookmarks}
                 className="w-full h-9 pl-8 pr-3 rounded-[8px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
               />
             </div>
@@ -492,7 +502,7 @@ export function BookmarksView({
               className="h-9 px-3.5 rounded-[8px] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add Bookmark</span>
+              <span>{t.pages.addBookmark}</span>
             </button>
             <div className="relative">
               <button
@@ -500,7 +510,7 @@ export function BookmarksView({
                 onClick={() => setImportMenuOpen((v) => !v)}
                 className="h-9 px-3.5 rounded-[8px] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-secondary)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                Import / Export
+                {t.pages.importExport}
               </button>
               {importMenuOpen && (
                 <div className="absolute right-0 mt-1.5 w-44 rounded-[9px] bg-[var(--bg-elevated)] border border-[var(--border-strong)] p-1 shadow-2xl z-30">
@@ -730,6 +740,7 @@ interface ExtensionsViewProps {
   extensions: ExtensionItem[];
   developerMode: boolean;
   readerTint: boolean;
+  language?: string;
   onToggleDeveloperMode: (next: boolean) => void;
   onToggle: (id: string) => void;
   onAdd: (ext: Omit<ExtensionItem, 'id' | 'enabled'>) => void;
@@ -740,12 +751,14 @@ export function ExtensionsView({
   extensions,
   developerMode,
   readerTint,
+  language = 'English (US)',
   onToggleDeveloperMode,
   onToggle,
   onAdd,
   onRemove,
 }: ExtensionsViewProps) {
   const [query, setQuery] = useState('');
+  const t = getTranslations(language);
   const [loadModalOpen, setLoadModalOpen] = useState(false);
   const [detailExt, setDetailExt] = useState<ExtensionItem | null>(null);
   const [nameDraft, setNameDraft] = useState('');
@@ -786,7 +799,7 @@ export function ExtensionsView({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[var(--border-hairline)]">
           <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Extensions
+            {t.pages.extensionsTitle}
           </h1>
           <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-56">
@@ -795,7 +808,7 @@ export function ExtensionsView({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search extensions"
+                placeholder={t.pages.searchExtensions}
                 className="w-full h-9 pl-8 pr-3 rounded-[8px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
               />
             </div>
@@ -804,10 +817,10 @@ export function ExtensionsView({
               onClick={() => setLoadModalOpen(true)}
               className="h-9 px-3.5 rounded-[8px] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Load unpacked
+              {t.pages.loadUnpacked}
             </button>
             <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)] whitespace-nowrap cursor-pointer shrink-0">
-              <span>Developer mode</span>
+              <span>{t.pages.developerMode}</span>
               <button
                 type="button"
                 role="switch"

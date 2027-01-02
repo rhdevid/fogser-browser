@@ -1,0 +1,62 @@
+name: Deploy Fogser Worker Fallback (Account 2)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "worker-fallback/**"
+      - ".github/workflows/deploy-worker-fallback.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker-fallback
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy fogser-fallback Worker (Account 2)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check required Cloudflare Account 2 secrets
+        env:
+          CLOUDFLARE_API_TOKEN_2: ${{ secrets.CLOUDFLARE_API_TOKEN_2 }}
+          CLOUDFLARE_ACCOUNT_ID_2: ${{ secrets.CLOUDFLARE_ACCOUNT_ID_2 }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN_2" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID_2" ]; then
+            echo "Missing CLOUDFLARE_API_TOKEN_2 or CLOUDFLARE_ACCOUNT_ID_2 repository secrets."
+            exit 1
+          fi
+
+      - name: Deploy fogser-fallback Worker via Wrangler
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN_2 }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID_2 }}
+          workingDirectory: worker-fallback
+          command: deploy
+
+      - name: Sync Worker secret from GitHub Secrets (when set)
+        working-directory: worker-fallback
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_2 }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID_2 }}
+          FALLBACK_INGEST_TOKEN: ${{ secrets.FALLBACK_INGEST_TOKEN || secrets.INGEST_TOKEN }}
+        run: |
+          if [ -n "$FALLBACK_INGEST_TOKEN" ]; then
+            printf '%s' "$FALLBACK_INGEST_TOKEN" | npx --yes wrangler secret put "INGEST_TOKEN" >/dev/null
+            echo "Synced secret: INGEST_TOKEN"
+          fi

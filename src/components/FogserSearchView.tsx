@@ -25,6 +25,8 @@ import type {
 } from '../types/browser';
 import { buildFogserSearchUrl, getDomainLabel } from '../utils/url';
 import { FogserLogo } from './FogserLogo';
+import { OfflinePage } from './OfflinePage';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 type SearchTab = 'all' | 'images' | 'videos' | 'news' | 'maps' | 'code';
 
@@ -77,6 +79,8 @@ interface FogserSearchViewProps {
   history: HistoryEntry[];
   extensions: ExtensionItem[];
   readerTint: boolean;
+  standaloneWeb?: boolean;
+  headerRight?: React.ReactNode;
   onSearch: (nextUrl: string) => void;
   onOpenUrl: (url: string) => void;
 }
@@ -203,6 +207,8 @@ export function FogserSearchView({
   history,
   extensions,
   readerTint,
+  standaloneWeb = false,
+  headerRight,
   onSearch,
   onOpenUrl,
 }: FogserSearchViewProps) {
@@ -217,6 +223,7 @@ export function FogserSearchView({
   const [aiData, setAiData] = useState<AISummaryResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiExpanded, setAiExpanded] = useState(true);
+  const onlineStatus = useOnlineStatus();
 
   const searchEndpoint =
     (import.meta.env.VITE_FOGSER_SEARCH_API_URL as string | undefined)?.trim() ||
@@ -242,6 +249,17 @@ export function FogserSearchView({
       setApiImages([]);
       setApiLoading(false);
       setApiError(null);
+      setElapsedMs(null);
+      setAiData(null);
+      setAiLoading(false);
+      return;
+    }
+
+    if (!searchEndpoint) {
+      setApiResults([]);
+      setApiImages([]);
+      setApiLoading(false);
+      setApiError('Fogser Search API endpoint is not configured. Set VITE_FOGSER_SEARCH_API_URL or use the private frontend build.');
       setElapsedMs(null);
       setAiData(null);
       setAiLoading(false);
@@ -309,7 +327,7 @@ export function FogserSearchView({
   // Query the dedicated D1 images endpoint when opening the Images tab.
   useEffect(() => {
     const trimmed = query.trim();
-    if (activeTab !== 'images' || !trimmed) return;
+    if (activeTab !== 'images' || !trimmed || !gatewayBase) return;
     const controller = new AbortController();
     setImagesLoading(true);
 
@@ -499,7 +517,8 @@ export function FogserSearchView({
   }
 
   const secondsText = elapsedMs !== null ? `${(elapsedMs / 1000).toFixed(2)} seconds` : null;
-  const totalCount = activeTab === 'all' ? apiResults.length + localMatchCount : categoryLinks.length;
+  const effectiveLocalCount = standaloneWeb ? 0 : localMatchCount;
+  const totalCount = activeTab === 'all' ? apiResults.length + effectiveLocalCount : categoryLinks.length;
 
   return (
     <div
@@ -553,6 +572,12 @@ export function FogserSearchView({
                 Search
               </button>
             </form>
+
+            {headerRight && (
+              <div className="sm:ml-auto flex items-center shrink-0">
+                {headerRight}
+              </div>
+            )}
           </div>
 
           {/* Category Tabs */}
@@ -599,60 +624,87 @@ export function FogserSearchView({
           <div className="min-w-0">
             {activeTab === 'all' ? (
               <div className="space-y-8">
-                {/* Fogser V1.0 RAG AI Summary Panel */}
+                {/* Fogser AI Overview (Read-only, generated only on search — no follow-up chat) */}
                 {(aiLoading || (aiData && aiData.answer)) && (
                   <section
-                    aria-label="Fogser V1.0 summary"
-                    className="max-w-[650px] rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden"
+                    aria-label="Fogser AI Overview"
+                    className="max-w-[650px] rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
                   >
                     <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2 min-w-0">
-                        <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                        <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-                          Fogser V1.0 Summary
+                        <span className="w-6 h-6 rounded-full bg-blue-500/15 dark:bg-[#7ab3ff]/15 text-blue-600 dark:text-[#7ab3ff] flex items-center justify-center shrink-0">
+                          <Sparkles className="w-3.5 h-3.5" />
                         </span>
-                        {aiData?.provider && aiData.provider !== 'unavailable' && (
-                          <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                            · {aiData.provider === 'groq' ? 'Groq Llama 3.3' : 'Workers AI'}
-                          </span>
-                        )}
+                        <span className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                          AI Overview
+                        </span>
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-[5px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-[var(--text-muted)] shrink-0">
+                          Fogser v1.0.0
+                        </span>
                       </div>
                       <button
                         type="button"
                         onClick={() => setAiExpanded((v) => !v)}
-                        className="text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+                        className="text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
                       >
                         {aiExpanded ? 'Hide' : 'Show'}
                       </button>
                     </div>
 
                     {aiExpanded && (
-                      <div className="px-4 py-3.5 space-y-3">
+                      <div className="px-4 py-4 space-y-3.5">
                         {aiLoading ? (
-                          <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
-                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                            <span>Synthesizing top search results with Fogser V1.0...</span>
+                          <div className="space-y-2.5 animate-pulse">
+                            <div className="flex items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-blue-600 dark:text-[#7ab3ff]" />
+                              <span>Generating AI Overview from top results...</span>
+                            </div>
+                            <div className="h-3.5 w-full rounded bg-[var(--bg-input)]" />
+                            <div className="h-3.5 w-11/12 rounded bg-[var(--bg-input)]" />
+                            <div className="h-3.5 w-3/4 rounded bg-[var(--bg-input)]" />
                           </div>
                         ) : (
                           <>
-                            <p className="text-[13.5px] text-[var(--text-secondary)] leading-[1.65] whitespace-pre-line">
-                              {aiData?.answer}
-                            </p>
+                            <div className="space-y-2 text-[14px] text-[var(--text-secondary)] leading-[1.68]">
+                              {(aiData?.answer || '')
+                                .split(/\n+/)
+                                .map((line) => line.trim())
+                                .filter(Boolean)
+                                .map((line, lineIdx) => {
+                                  const isBullet = /^[-*•]\s+/.test(line);
+                                  const clean = isBullet ? line.replace(/^[-*•]\s+/, '') : line;
+                                  return isBullet ? (
+                                    <div key={lineIdx} className="flex items-start gap-2.5 pl-1">
+                                      <span className="mt-2 w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-[#7ab3ff] shrink-0" />
+                                      <span>{clean}</span>
+                                    </div>
+                                  ) : (
+                                    <p key={lineIdx}>{clean}</p>
+                                  );
+                                })}
+                            </div>
                             {Array.isArray(aiData?.sources) && aiData.sources.length > 0 && (
-                              <div className="pt-2.5 border-t border-[var(--border-hairline)] flex flex-wrap gap-1.5">
+                              <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5">
                                 {aiData.sources.map((src) => (
                                   <button
                                     key={`${src.url}-${src.index}`}
                                     type="button"
                                     onClick={() => onOpenUrl(src.url)}
-                                    className="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] bg-[var(--bg-input)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer max-w-[200px]"
+                                    title={src.title}
+                                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[7px] bg-[var(--bg-input)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer max-w-[210px]"
                                   >
-                                    <span className="font-semibold text-[var(--text-muted)]">[{src.index}]</span>
+                                    <span className="font-semibold text-blue-600 dark:text-[#7ab3ff]">{src.index}</span>
                                     <span className="truncate">{src.domain}</span>
                                   </button>
                                 ))}
                               </div>
                             )}
+                            <p className="text-[11px] text-[var(--text-muted)] pt-0.5">
+                              Read-only summary generated automatically for this search query.
+                              {aiData?.provider && aiData.provider !== 'unavailable'
+                                ? ` · Powered by ${aiData.provider === 'groq' ? 'Groq Llama 3.3' : 'Cloudflare Workers AI'}`
+                                : ''}
+                            </p>
                           </>
                         )}
                       </div>
@@ -675,6 +727,15 @@ export function FogserSearchView({
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>Fetching results from Fogser Search...</span>
                     </div>
+                  </div>
+                ) : !onlineStatus.isOnline || onlineStatus.networkChanged ? (
+                  <div className="rounded-[12px] border border-[var(--border-hairline)] overflow-hidden">
+                    <OfflinePage
+                      errorCode={onlineStatus.errorCode}
+                      connectionType={onlineStatus.connectionType}
+                      targetUrl={searchEndpoint || 'Fogser Search'}
+                      onRetry={() => onSearch(buildFogserSearchUrl(query))}
+                    />
                   </div>
                 ) : apiError ? (
                   <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] px-4 py-4 flex items-start gap-3">
@@ -734,8 +795,8 @@ export function FogserSearchView({
                   )
                 )}
 
-                {/* Matching Local Browser Items (unboxed to match SERP flow) */}
-                {localMatchCount > 0 && (
+                {/* Matching Local Browser Items (hidden in standalone web mode) */}
+                {!standaloneWeb && localMatchCount > 0 && (
                   <div className={apiResults.length > 0 ? 'pt-6 border-t border-[var(--border-hairline)] space-y-6' : 'space-y-6'}>
                     {apiResults.length > 0 && (
                       <div className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
@@ -990,7 +1051,7 @@ export function FogserSearchView({
                   <dl className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)] text-[12.5px]">
                     <div className="flex items-start gap-3">
                       <dt className="w-28 text-[var(--text-muted)] shrink-0">Latest release</dt>
-                      <dd className="text-[var(--text-primary)] font-medium">v1.4.2</dd>
+                      <dd className="text-[var(--text-primary)] font-medium">v1.0.0</dd>
                     </div>
                     <div className="flex items-start gap-3">
                       <dt className="w-28 text-[var(--text-muted)] shrink-0">Search engine</dt>
@@ -1006,23 +1067,25 @@ export function FogserSearchView({
                     </div>
                   </dl>
 
-                  <div className="pt-3 border-t border-[var(--border-hairline)] flex items-center gap-2 text-[12.5px]">
-                    <button
-                      type="button"
-                      onClick={() => onOpenUrl('fogser://settings')}
-                      className="text-blue-700 hover:text-blue-800 dark:text-[#7ab3ff] dark:hover:text-[#9cc7ff] hover:underline cursor-pointer"
-                    >
-                      Settings
-                    </button>
-                    <span className="text-[var(--text-muted)]">·</span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenUrl('fogser://help')}
-                      className="text-blue-700 hover:text-blue-800 dark:text-[#7ab3ff] dark:hover:text-[#9cc7ff] hover:underline cursor-pointer"
-                    >
-                      Help guide
-                    </button>
-                  </div>
+                  {!standaloneWeb && (
+                    <div className="pt-3 border-t border-[var(--border-hairline)] flex items-center gap-2 text-[12.5px]">
+                      <button
+                        type="button"
+                        onClick={() => onOpenUrl('fogser://settings')}
+                        className="text-blue-700 hover:text-blue-800 dark:text-[#7ab3ff] dark:hover:text-[#9cc7ff] hover:underline cursor-pointer"
+                      >
+                        Settings
+                      </button>
+                      <span className="text-[var(--text-muted)]">·</span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenUrl('fogser://help')}
+                        className="text-blue-700 hover:text-blue-800 dark:text-[#7ab3ff] dark:hover:text-[#9cc7ff] hover:underline cursor-pointer"
+                      >
+                        Help guide
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : featuredResult ? (
@@ -1086,6 +1149,7 @@ export function FogserSearchView({
 }
 
 // =========================================================================
-// Set your Cloudflare Worker Gateway /search endpoint URL below:
-const FOGSER_SEARCH_API_URL = 'https://fogser-api.verzyx.workers.dev/search';
+// Locked to https://fogser.aurvezly.biz.id on the worker gateway side.
+// Override via VITE_FOGSER_SEARCH_API_URL in .env if your domain changes:
+export const FOGSER_SEARCH_API_URL = 'https://fogser-api.verzyx.workers.dev/search';
 // =========================================================================

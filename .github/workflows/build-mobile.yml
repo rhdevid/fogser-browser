@@ -1,0 +1,139 @@
+name: Build Fogser Mobile (Android & iOS)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build web dist/
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            npm install
+          fi
+          npm run build
+
+      - name: Install Capacitor & generate Android project
+        working-directory: mobile
+        run: |
+          npm install
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx capacitor-assets generate --android --assetPath assets
+          npx cap sync android
+
+      - name: Build Android APK (Debug/Installable)
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Rename APK
+        run: |
+          mkdir -p mobile/dist
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk mobile/dist/fogser-browser-android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fogser-browser-android-apk
+          path: mobile/dist/fogser-browser-android.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  build-ios:
+    name: Build iOS App (Unsigned)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build web dist/
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            npm install
+          fi
+          npm run build
+
+      - name: Install Capacitor & generate iOS project
+        working-directory: mobile
+        run: |
+          npm install
+          if [ ! -d ios ]; then
+            npx cap add ios
+          fi
+          npx capacitor-assets generate --ios --assetPath assets
+          npx cap sync ios
+
+      - name: Build unsigned iOS simulator/archive bundle
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          mkdir -p ../../dist/Payload
+          cp -r build/Build/Products/Release-iphoneos/App.app ../../dist/Payload/
+          cd ../../dist && zip -r fogser-browser-ios-unsigned.ipa Payload
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fogser-browser-ios-unsigned
+          path: mobile/dist/fogser-browser-ios-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
