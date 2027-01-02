@@ -8,7 +8,6 @@ description = "Fogser Browser - Frameless native desktop browser powered by pure
 tao = "0.31"
 wry = "0.50"
 rust-embed = "8"
-adblock = "0.9"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

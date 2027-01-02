@@ -1,8 +1,5 @@
 use std::collections::HashMap;
 
-use adblock::engine::Engine;
-use adblock::lists::{FilterSet, ParseOptions};
-use adblock::request::Request;
 use serde::{Deserialize, Serialize};
 
 /// Embedded lightweight EasyList / uBlock / tracker rules compiled into the Fogser binary.
@@ -124,9 +121,78 @@ impl Default for ShieldConfig {
     }
 }
 
-/// Core Fogser Shield state powered by Brave's `adblock-rust` engine.
+#[derive(Clone, Debug)]
+struct FilterRule {
+    host: &'static str,
+    path_prefix: Option<&'static str>,
+}
+
+impl FilterRule {
+    fn parse(raw: &'static str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let body = trimmed.strip_prefix("||")?.trim_end_matches('^');
+        if body.is_empty() {
+            return None;
+        }
+        if let Some(idx) = body.find('/') {
+            let (host, path) = body.split_at(idx);
+            if host.is_empty() {
+                return None;
+            }
+            Some(Self {
+                host,
+                path_prefix: Some(path),
+            })
+        } else {
+            Some(Self {
+                host: body,
+                path_prefix: None,
+            })
+        }
+    }
+
+    fn matches(&self, host: &str, path_and_query: &str) -> bool {
+        let host_matched = host == self.host
+            || (host.len() > self.host.len()
+                && host.ends_with(self.host)
+                && host.as_bytes()[host.len() - self.host.len() - 1] == b'.');
+        if !host_matched {
+            return false;
+        }
+        match self.path_prefix {
+            Some(prefix) => path_and_query.starts_with(prefix),
+            None => true,
+        }
+    }
+}
+
+fn split_url_host_and_path(url: &str) -> Option<(String, String)> {
+    let lower = url.trim().to_ascii_lowercase();
+    let without_scheme = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))?;
+    let (authority, path_and_query) = match without_scheme.find('/') {
+        Some(idx) => {
+            let (a, rest) = without_scheme.split_at(idx);
+            (a, rest)
+        }
+        None => (without_scheme.split(['?', '#']).next()?, "/"),
+    };
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host_port
+        .split(':')
+        .next()
+        .unwrap_or(host_port)
+        .trim_end_matches('.');
+    if host.is_empty() {
+        return None;
+    }
+    Some((host.to_string(), path_and_query.to_string()))
+}
+
+/// Core Fogser Shield state using a zero-dependency pure-Rust EasyList host/path matcher.
 pub struct FogserShield {
-    engine: Engine,
+    rules: Vec<FilterRule>,
     pub config: ShieldConfig,
     pub active_tab_id: String,
     blocked_per_tab: HashMap<String, u64>,
@@ -134,11 +200,13 @@ pub struct FogserShield {
 
 impl FogserShield {
     pub fn new() -> Self {
-        let mut filter_set = FilterSet::new(true);
-        filter_set.add_filters(FILTER_RULES.iter().copied(), ParseOptions::default());
-        let engine = Engine::from_filter_set(filter_set, true);
+        let rules = FILTER_RULES
+            .iter()
+            .copied()
+            .filter_map(FilterRule::parse)
+            .collect();
         Self {
-            engine,
+            rules,
             config: ShieldConfig::default(),
             active_tab_id: String::from("default"),
             blocked_per_tab: HashMap::new(),
@@ -155,20 +223,22 @@ impl FogserShield {
         }
     }
 
-    /// Evaluates whether a navigation or subresource URL should be blocked by `adblock-rust`.
-    pub fn should_block_url(&self, url: &str, source_url: &str, request_type: &str) -> bool {
+    /// Evaluates whether a navigation or subresource URL matches any embedded ad/tracker rule.
+    pub fn should_block_url(&self, url: &str, _source_url: &str, _request_type: &str) -> bool {
         if !self.config.shield_enabled || !self.config.block_ads {
             return false;
         }
-        let source = if source_url.starts_with("http://") || source_url.starts_with("https://") {
-            source_url
-        } else {
-            url
-        };
-        let Ok(req) = Request::new(url, source, request_type) else {
+        let Some((host, path_and_query)) = split_url_host_and_path(url) else {
             return false;
         };
-        self.engine.check_network_request(&req).matched
+        if !self.config.block_youtube_ads
+            && (host == "youtube.com" || host.ends_with(".youtube.com"))
+        {
+            return false;
+        }
+        self.rules
+            .iter()
+            .any(|rule| rule.matches(&host, &path_and_query))
     }
 
     pub fn record_blocked(&mut self, tab_id: Option<&str>) -> (String, u64) {
