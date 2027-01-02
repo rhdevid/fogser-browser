@@ -11,7 +11,7 @@ CACHE_TTL_SECONDS = "600"
 # Non-secret URL pointing to your Cloudflare Account 2 fallback worker
 FALLBACK_WORKER_URL = "https://fogser-fallback.YOUR_SUBDOMAIN.workers.dev"
 # AI models for Fogser v1.0.0 AI Overview
-GROQ_MODEL = "llama-3.3-70b-versatile"
+GROQ_MODEL = "openai/gpt-oss-120b"
 CF_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 # Cloudflare D1 binding in Account 1 (images database)

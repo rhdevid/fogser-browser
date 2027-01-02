@@ -702,7 +702,7 @@ export function FogserSearchView({
                             <p className="text-[11px] text-[var(--text-muted)] pt-0.5">
                               Read-only summary generated automatically for this search query.
                               {aiData?.provider && aiData.provider !== 'unavailable'
-                                ? ` · Powered by ${aiData.provider === 'groq' ? 'Groq Llama 3.3' : 'Cloudflare Workers AI'}`
+                                ? ` · Powered by ${aiData.provider === 'groq' ? 'Groq GPT-OSS 120B' : 'Cloudflare Workers AI'}`
                                 : ''}
                             </p>
                           </>

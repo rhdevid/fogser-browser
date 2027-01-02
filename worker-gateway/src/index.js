@@ -5,7 +5,7 @@ const DEFAULT_CACHE_TTL = 600;
 const MAX_QUERY_LEN = 200;
 const FETCH_TIMEOUT_MS = 6000;
 const AI_TIMEOUT_MS = 10000;
-const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 const DEFAULT_CF_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const FOGSER_AI_SYSTEM_PROMPT =
@@ -403,7 +403,10 @@ async function callGroq(env, userPrompt) {
         body: JSON.stringify({
           model,
           temperature: 0.3,
-          max_tokens: 450,
+          max_completion_tokens: 1024,
+          ...(model.startsWith("openai/gpt-oss")
+            ? { reasoning_effort: "low", reasoning_format: "parsed" }
+            : {}),
           messages: [
             { role: "system", content: FOGSER_AI_SYSTEM_PROMPT },
             { role: "user", content: userPrompt },
